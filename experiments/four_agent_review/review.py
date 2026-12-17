@@ -128,6 +128,8 @@ def review(client, prompt, models, coordinator):
         raise ValueError("Final audit must address every prior question")
     expected = {entry["id"] for entry in ledger}
     seen = set()
+    evidence_warnings = []
+    claimed_verdict = final_verdict
     for item in resolutions:
         issue_id = text_field(item, "id", 10)
         status = text_field(item, "status", 8)
@@ -135,12 +137,21 @@ def review(client, prompt, models, coordinator):
         if issue_id not in expected or issue_id in seen or status not in ("open", "resolved"):
             raise ValueError("Invalid final audit resolution")
         if status == "resolved" and evidence not in current:
-            raise ValueError("Resolution evidence is not in final prompt")
+            # Keep the model's claim for diagnosis, but do not accept it.
+            item["claimed_status"] = status
+            item["status"] = "open"
+            item["evidence_validation"] = "not_found_in_final_prompt"
+            evidence_warnings.append(f"{issue_id}: claimed resolution quote not found in final prompt")
+        elif status == "resolved":
+            item["evidence_validation"] = "exact_quote_found"
+        else:
+            item["evidence_validation"] = "not_applicable"
         seen.add(issue_id)
     has_open = bool(final_questions or any(item["status"] == "open" for item in resolutions))
     if has_open and final_verdict == "pass":
         final_verdict = "revise"
     audit = {"model": models[0], "verdict": final_verdict,
+             "claimed_verdict": claimed_verdict, "evidence_warnings": evidence_warnings,
              "feedback": text_field(final, "feedback", 4000),
              "open_questions": final_questions, "resolutions": resolutions}
     return {"status": "human_review_required", "original": prompt,
