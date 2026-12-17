@@ -159,8 +159,11 @@ def review(client, prompt, models, coordinator, trace=None):
         raise ValueError("Invalid final verdict")
     final_questions = questions(final, "open_questions")
     resolutions = final.get("resolutions")
-    if not isinstance(resolutions, list) or len(resolutions) != len(ledger):
-        raise ValueError("Final audit must address every prior question")
+    if not isinstance(resolutions, list):
+        raise ValueError("Invalid final audit resolutions")
+    # Missing resolutions are an incomplete audit, not evidence of closure.
+    # Derive the missing entries from the authoritative ledger.
+    audit_warnings = []
     expected = {entry["id"] for entry in ledger}
     seen = set()
     evidence_warnings = []
@@ -182,11 +185,20 @@ def review(client, prompt, models, coordinator, trace=None):
         else:
             item["evidence_validation"] = "not_applicable"
         seen.add(issue_id)
+    omitted = [entry["id"] for entry in ledger if entry["id"] not in seen]
+    for issue_id in omitted:
+        resolutions.append({"id": issue_id, "status": "open",
+                            "evidence": "Final reviewer omitted this question.",
+                            "evidence_validation": "not_audited"})
+    if omitted:
+        audit_warnings.append(f"Final reviewer omitted {len(omitted)} of {len(ledger)} questions; left open.")
     has_open = bool(final_questions or any(item["status"] == "open" for item in resolutions))
     if has_open and final_verdict == "pass":
         final_verdict = "revise"
     audit = {"model": models[0], "verdict": final_verdict,
              "claimed_verdict": claimed_verdict, "evidence_warnings": evidence_warnings,
+             "audit_warnings": audit_warnings, "omitted_question_ids": omitted,
+             "questions_audited": len(seen), "questions_total": len(ledger),
              "feedback": text_field(final, "feedback", 4000),
              "open_questions": final_questions, "resolutions": resolutions}
     return {"status": "human_review_required", "original": prompt,
