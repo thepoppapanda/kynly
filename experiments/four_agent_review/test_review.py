@@ -1,6 +1,9 @@
 import json
 import unittest
-from review import review, LocalClient
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+from review import review, LocalClient, main
 
 class FakeClient:
     def __init__(self, fail_at=None):
@@ -73,6 +76,39 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             review(client, "fixture", ["a", "b", "c"], "manager")
         self.assertEqual(len(client.calls), 3)
+    def test_question_schema_retry_once(self):
+        class Retry(FakeClient):
+            def __init__(self):
+                super().__init__()
+                self.invalid = True
+            def complete(self, model, system, payload):
+                if self.invalid:
+                    self.invalid = False
+                    return {"verdict":"revise", "feedback":"Clarify", "open_questions":None}
+                return super().complete(model, system, payload)
+        result = review(Retry(), "fixture", ["a","b","c"], "manager")
+        self.assertEqual(len(result["call_trace"]), 8)
+        self.assertEqual(result["call_trace"][0]["validation_error"], "Invalid open_questions")
+        self.assertEqual(result["call_trace"][1]["attempt"], 2)
+    def test_repeated_question_failure_saves_partial_report(self):
+        class BadQuestions:
+            def models(self):
+                return ["a"]
+            def complete(self, *_):
+                return {"verdict":"revise","feedback":"Clarify","open_questions":None}
+        with tempfile.TemporaryDirectory() as directory:
+            inp = Path(directory) / "input.txt"
+            out = Path(directory) / "output.json"
+            inp.write_text("fixture", encoding="utf-8")
+            with patch("review.LocalClient", return_value=BadQuestions()):
+                code = main(["--input", str(inp), "--output", str(out), "--reviewers",
+                             "a","a","a","--coordinator","a","--independent-content"])
+            report = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(code, 1)
+            self.assertEqual(report["status"], "failed")
+            self.assertEqual(report["failed_stage"], "specification")
+            self.assertEqual(len(report["call_trace"]), 2)
+            self.assertIsNone(report["call_trace"][0]["response"]["open_questions"])
     def test_single_model_smoke(self):
         result = review(FakeClient(), "fixture", ["a"]*3, "a")
         self.assertEqual(result["distinct_reviewer_models"], 1)
