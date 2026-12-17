@@ -62,15 +62,20 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(audit["resolutions"][0]["evidence_validation"], "exact_quote_found")
         self.assertEqual(audit["verdict"], "pass")
         self.assertEqual(audit["evidence_warnings"], [])
-    def test_missing_resolution_fails(self):
+    def test_missing_resolution_remains_open(self):
         class Missing(FakeClient):
             def complete(self, model, system, payload):
                 result = super().complete(model, system, payload)
                 if len(self.calls) == 7:
                     result["resolutions"] = []
                 return result
-        with self.assertRaisesRegex(ValueError, "every prior question"):
-            review(Missing(), "fixture", ["a","b","c"], "manager")
+        audit = review(Missing(), "fixture", ["a","b","c"], "manager")["final_audit"]
+        self.assertEqual(audit["verdict"], "revise")
+        self.assertEqual(audit["omitted_question_ids"], ["Q1"])
+        self.assertEqual(audit["resolutions"][0]["status"], "open")
+        self.assertEqual(audit["resolutions"][0]["evidence_validation"], "not_audited")
+        self.assertEqual(audit["questions_audited"], 0)
+        self.assertEqual(audit["questions_total"], 1)
     def test_stops_on_invalid_response(self):
         client = FakeClient(fail_at=3)
         with self.assertRaises(ValueError):
