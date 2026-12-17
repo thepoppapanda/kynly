@@ -4,6 +4,7 @@ import copy
 import time
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import urllib.request
@@ -21,8 +22,48 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         raise ValueError("Redirects are disabled")
 
+class ModelFormatError(ValueError):
+    def __init__(self, message, raw_content):
+        super().__init__(message)
+        self.raw_content = raw_content[:12000] if isinstance(raw_content, str) else raw_content
+
+def parse_model_json(content):
+    if not isinstance(content, str):
+        raise ModelFormatError("Missing model response", content)
+    clean = content.strip()
+    fence = re.fullmatch(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```", clean, flags=re.I | re.S)
+    if fence:
+        clean = fence.group(1)
+    try:
+        return json.loads(clean)
+    except json.JSONDecodeError as exc:
+        raise ModelFormatError(f"Model response is not JSON: {exc}", content) from exc
+
+def response_schema(system, payload):
+    def string(maximum):
+        return {"type":"string", "minLength":1, "maxLength":maximum}
+    def obj(properties):
+        return {"type":"object", "properties":properties, "required":list(properties),
+                "additionalProperties":False}
+    questions = {"type":"array", "maxItems":8, "items":string(500)}
+    if "current" in payload:
+        name = "coordinator"
+        schema = obj({"prompt":string(MAX_INPUT), "rationale":string(4000), "open_questions":questions})
+    else:
+        name = "reviewer"
+        fields = {"verdict":{"type":"string","enum":["pass","revise"]},
+                  "feedback":string(4000), "open_questions":questions}
+        if "Perform a read-only final audit" in system:
+            name = "final_audit"
+            fields["resolutions"] = {"type":"array", "items":obj({
+                "id":string(10), "status":{"type":"string","enum":["open","resolved"]},
+                "evidence":string(1000)})}
+        schema = obj(fields)
+    return {"type":"json_schema","json_schema":{"name":name,"strict":True,"schema":schema}}
+
 class LocalClient:
-    def __init__(self, timeout=180):
+    def __init__(self, timeout=180, structured=False):
+        self.structured = structured
         self.timeout = timeout
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
         self.headers = {"Content-Type": "application/json"}
@@ -42,18 +83,19 @@ class LocalClient:
         return [item["id"] for item in self.request("/models")["data"]]
 
     def complete(self, model, system, payload):
-        answer = self.request("/chat/completions", {
-            "model": model, "stream": False, "temperature": 0.2, "max_tokens": 3072,
+        body = {
+            "model": model, "stream": False, "temperature": 0.2, "max_tokens": 4096 if self.structured else 3072,
             "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
-        })
+        }
+        if self.structured:
+            body["response_format"] = response_schema(system, payload)
+        answer = self.request("/chat/completions", body)
         choice = answer["choices"][0]
         if choice.get("finish_reason") != "stop":
             raise ValueError("Incomplete model response: " + str(choice.get("finish_reason")))
         content = choice["message"]["content"]
-        if not isinstance(content, str):
-            raise ValueError("Missing model response")
-        return json.loads(content)
+        return parse_model_json(content)
 
 def text_field(obj, key, limit):
     if not isinstance(obj, dict):
@@ -106,6 +148,14 @@ def review(client, prompt, models, coordinator, trace=None):
                                " Use a JSON array of strings, not null, a string, or objects.")
                     continue
                 return response
+            except ModelFormatError as exc:
+                entry["error"] = str(exc)
+                entry["raw_model_content"] = exc.raw_content
+                if retry_used:
+                    raise
+                retry_used = True
+                system += " Your last output was not valid JSON. Regenerate one JSON object only, no surrounding prose."
+                continue
             except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
                 entry["error"] = f"{type(exc).__name__}: {exc}"
                 raise
@@ -220,7 +270,7 @@ def main(argv=None):
     p.add_argument("--independent-content", action="store_true",
                    help="Confirm independently authored practice or otherwise authorized non-confidential content.")
     args = p.parse_args(argv)
-    client = LocalClient()
+    client = LocalClient(structured=args.managed_models)
     if args.list_models:
         print("\n".join(client.models()))
         return 0
