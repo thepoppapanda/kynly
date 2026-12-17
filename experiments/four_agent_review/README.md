@@ -4,7 +4,7 @@ An isolated, manually invoked Python pilot for independently authored practice p
 
 ## Workflow
 
-One specification reviewer -> coordinator revision -> implementation reviewer -> coordinator revision -> verification reviewer -> coordinator revision -> human review. Six sequential calls; no tool access or automated submissions. Every stage is included in the JSON report; no report is written if a model fails validation. The final prompt has **not** received an independent review after the last revision. This is not a certification of any external benchmark.
+One specification reviewer -> coordinator revision -> implementation reviewer -> coordinator revision -> verification reviewer -> coordinator revision -> human review. Seven sequential calls (including a final read-only specification audit); no tool access or automated submissions. Every stage is included in the JSON report; no report is written if a model fails validation. The final prompt receives a read-only model audit. Prior questions are carried forward in an immutable ledger. Every question must be addressed by the audit; claimed resolutions require an exact quote from the final prompt. Human review is always required; a quote is not proof of semantic correctness. This is not a certification of any external benchmark.
 
 ## Windows smoke test
 
@@ -31,7 +31,8 @@ Use a new timestamped output path if the file already exists. Review the JSON lo
 1. Confirm actual model IDs, context lengths, and usable VRAM on the Windows host. Test one model and the sample fixture.
 2. Select three different local reviewer models and a coordinator from the installed inventory. Candidate families: Qwen3, Gemma 3, DeepSeek reasoning variants. Use measured quality and latency rather than presumed recency. On the 24 GB GPU, verify model loading/eviction behavior before multi-model runs; sequential requests do not by themselves guarantee one resident model. Do not attempt multi-model execution until residency is controlled.
 3. Compare original and revised prompts against a small, independently authored set of fixtures and human-scored rubrics. Record malformed output, latency, and unresolved issues.
-4. Add a final independent re-review and persistent run state, then integrate with existing Kynly queue/n8n only after the manual baseline passes. Keep OpenClaw tool permissions unchanged.
+4. Validate the new final re-review and add persistent run state, then integrate with existing Kynly queue/n8n only after the manual baseline passes. Keep OpenClaw tool permissions unchanged.
 5. Add optional paid provider adapters later, with explicit cost caps and permission for the data. No outbound paid API calls in this pilot.
 
 Official local API documentation: https://lmstudio.ai/docs/developer/openai-compat
+
