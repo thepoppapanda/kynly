@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sys
 import urllib.request
+from model_manager import ManagedClient
 
 BASE = "http://127.0.0.1:1234/v1"
 ROLES = (
@@ -214,6 +215,8 @@ def main(argv=None):
     p.add_argument("--output", type=Path)
     p.add_argument("--reviewers", nargs=3, metavar="MODEL")
     p.add_argument("--coordinator")
+    p.add_argument("--managed-models", action="store_true",
+                   help="Exclusive opt-in: require empty LM Studio; load/unload only pilot-owned models. Pause other clients first.")
     p.add_argument("--independent-content", action="store_true",
                    help="Confirm independently authored practice or otherwise authorized non-confidential content.")
     args = p.parse_args(argv)
@@ -227,13 +230,20 @@ def main(argv=None):
         p.error("Output already exists; use a new path.")
     trace = []
     prompt = None
+    manager = None
     try:
         prompt = args.input.read_text(encoding="utf-8-sig")
-        available = set(client.models())
-        missing = set(args.reviewers + [args.coordinator]) - available
-        if missing:
-            raise ValueError("Model IDs not returned by local server: " + ", ".join(sorted(missing)))
-        report = review(client, prompt, args.reviewers, args.coordinator, trace=trace)
+        if args.managed_models:
+            manager = ManagedClient(client, args.reviewers + [args.coordinator])
+            with manager:
+                report = review(manager, prompt, args.reviewers, args.coordinator, trace=trace)
+            report["model_events"] = manager.events
+        else:
+            available = set(client.models())
+            missing = set(args.reviewers + [args.coordinator]) - available
+            if missing:
+                raise ValueError("Model IDs not returned by local server: " + ", ".join(sorted(missing)))
+            report = review(client, prompt, args.reviewers, args.coordinator, trace=trace)
         with args.output.open("x", encoding="utf-8") as f:
             json.dump(report, f, indent=2, ensure_ascii=False)
             f.write("\n")
@@ -241,11 +251,12 @@ def main(argv=None):
         return 0
     except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
         print("Review stopped:", type(exc).__name__, str(exc)[:300], file=sys.stderr)
-        if trace:
+        if trace or manager is not None:
             try:
                 with args.output.open("x", encoding="utf-8") as f:
                     json.dump({"status": "failed", "original": prompt, "call_trace": trace,
-                               "failed_stage": trace[-1]["stage"],
+                               "failed_stage": trace[-1]["stage"] if trace else "managed_preflight",
+                               "model_events": manager.events if manager else [],
                                "error": f"{type(exc).__name__}: {exc}",
                                "note": "Incomplete diagnostic report; not a validated review."},
                               f, indent=2, ensure_ascii=False)
