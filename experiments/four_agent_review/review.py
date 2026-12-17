@@ -60,6 +60,13 @@ def text_field(obj, key, limit):
         raise ValueError("Invalid " + key)
     return value.strip()
 
+def questions(obj, key):
+    value = obj.get(key) if isinstance(obj, dict) else None
+    if (not isinstance(value, list) or len(value) > 8
+            or any(not isinstance(v, str) or not v.strip() or len(v) > 500 for v in value)):
+        raise ValueError("Invalid " + key)
+    return [v.strip() for v in value]
+
 def review(client, prompt, models, coordinator):
     if len(models) != 3 or not all(models) or not coordinator:
         raise ValueError("Exactly three reviewer model IDs and one coordinator ID are required")
@@ -70,31 +77,77 @@ def review(client, prompt, models, coordinator):
               "test results or claim external benchmark compliance. Return only JSON.")
     current = prompt
     stages = []
+    ledger = []
+    def record(items, source):
+        for item in items:
+            if not any(entry["question"] == item for entry in ledger):
+                ledger.append({"id": f"Q{len(ledger)+1}", "question": item, "source": source})
     for (role, criteria), model in zip(ROLES, models):
         result = client.complete(model, common + " " + criteria +
-            ' Return {"verdict":"pass|revise","feedback":"specific findings"}; use one verdict.',
-            {"prompt": current})
+            ' Return {"verdict":"pass|revise","feedback":"specific findings","open_questions":["unresolved ambiguity"]}; use [] if none.',
+            {"prompt": current, "original": prompt, "prior_questions": list(ledger)})
         verdict = text_field(result, "verdict", 8)
         if verdict not in ("pass", "revise"):
             raise ValueError("Invalid reviewer verdict")
         feedback = text_field(result, "feedback", 4000)
+        reviewer_questions = questions(result, "open_questions")
+        if verdict == "pass" and reviewer_questions:
+            raise ValueError("Reviewer pass conflicts with unresolved questions")
+        record(reviewer_questions, role)
         revised = client.complete(coordinator, common +
             ' Act as coordinator. Preserve the original intent and constraints. '
             ' Address reviewer feedback only where justified. Do not solve the task. '
-            ' Return {"prompt":"complete revised prompt","rationale":"changes and unresolved issues"}.',
+            ' Do not silently invent requirements. Record decisions needing author input as open questions. '
+            ' Return {"prompt":"complete revised prompt","rationale":"changes and unresolved issues","open_questions":["unresolved ambiguity"]}; use [] if none.',
             {"original": prompt, "current": current, "reviewer": role,
-             "verdict": verdict, "feedback": feedback})
+             "verdict": verdict, "feedback": feedback, "prior_questions": list(ledger)})
         next_prompt = text_field(revised, "prompt", MAX_INPUT)
         rationale = text_field(revised, "rationale", 4000)
+        coordinator_questions = questions(revised, "open_questions")
+        record(coordinator_questions, role + "_coordinator")
         stages.append({"role": role, "reviewer_model": model, "verdict": verdict,
                        "feedback": feedback, "coordinator_model": coordinator,
                        "input_prompt": current, "revised_prompt": next_prompt,
-                       "rationale": rationale})
+                       "rationale": rationale, "reviewer_questions": reviewer_questions,
+                       "coordinator_questions": coordinator_questions})
         current = next_prompt
+    final = client.complete(models[0], common +
+        ' Perform a read-only final audit against original intent. Do not rewrite. '
+        ' Check every prior question ID, mark open unless explicitly answered without '
+        ' contradicting the original, and quote exact text for claimed resolutions. '
+        ' Identify new contradictions or subjective criteria. '
+        ' Return {"verdict":"pass|revise","feedback":"findings","open_questions":[],'
+        '"resolutions":[{"id":"Q1","status":"open|resolved","evidence":"exact quote or reason"}]}.',
+        {"original": prompt, "prompt": current, "prior_questions": ledger})
+    final_verdict = text_field(final, "verdict", 8)
+    if final_verdict not in ("pass", "revise"):
+        raise ValueError("Invalid final verdict")
+    final_questions = questions(final, "open_questions")
+    resolutions = final.get("resolutions")
+    if not isinstance(resolutions, list) or len(resolutions) != len(ledger):
+        raise ValueError("Final audit must address every prior question")
+    expected = {entry["id"] for entry in ledger}
+    seen = set()
+    for item in resolutions:
+        issue_id = text_field(item, "id", 10)
+        status = text_field(item, "status", 8)
+        evidence = text_field(item, "evidence", 1000)
+        if issue_id not in expected or issue_id in seen or status not in ("open", "resolved"):
+            raise ValueError("Invalid final audit resolution")
+        if status == "resolved" and evidence not in current:
+            raise ValueError("Resolution evidence is not in final prompt")
+        seen.add(issue_id)
+    has_open = bool(final_questions or any(item["status"] == "open" for item in resolutions))
+    if has_open and final_verdict == "pass":
+        final_verdict = "revise"
+    audit = {"model": models[0], "verdict": final_verdict,
+             "feedback": text_field(final, "feedback", 4000),
+             "open_questions": final_questions, "resolutions": resolutions}
     return {"status": "human_review_required", "original": prompt,
             "final_prompt": current, "stages": stages,
             "distinct_reviewer_models": len(set(models)),
-            "note": "Advisory only: final revision has not been independently verified or executed."}
+            "question_ledger": ledger, "final_audit": audit,
+            "note": "Advisory only: model audit and exact quote checks do not prove semantic correctness. No tests executed."}
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
@@ -132,3 +185,4 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+
