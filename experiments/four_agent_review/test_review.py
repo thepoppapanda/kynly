@@ -10,19 +10,46 @@ class FakeClient:
         self.calls.append((model, payload))
         if len(self.calls) == self.fail_at:
             return {"bad": "schema"}
+        if len(self.calls) == 7:
+            return {"verdict": "pass", "feedback": "Audit", "open_questions": [],
+                    "resolutions": [{"id": q["id"], "status": "open", "evidence": "Unanswered"}
+                                    for q in payload["prior_questions"]]}
         if len(self.calls) % 2:
-            return {"verdict": "revise", "feedback": "Clarify acceptance"}
-        return {"prompt": payload["current"] + " revised", "rationale": "Clarified"}
+            return {"verdict": "revise", "feedback": "Clarify acceptance", "open_questions": ["Define acceptance"]}
+        return {"prompt": payload["current"] + " revised", "rationale": "Clarified", "open_questions": []}
 
 class ReviewTests(unittest.TestCase):
     def test_sequential_handoff(self):
         client = FakeClient()
         result = review(client, "independent fixture", ["a", "b", "c"], "manager")
-        self.assertEqual([x[0] for x in client.calls], ["a", "manager", "b", "manager", "c", "manager"])
+        self.assertEqual([x[0] for x in client.calls], ["a", "manager", "b", "manager", "c", "manager", "a"])
         self.assertEqual(client.calls[2][1]["prompt"], "independent fixture revised")
         self.assertEqual(result["final_prompt"], "independent fixture revised revised revised")
         self.assertEqual(result["status"], "human_review_required")
         self.assertEqual(result["distinct_reviewer_models"], 3)
+    def test_question_persists_and_blocks_pass(self):
+        result = review(FakeClient(), "fixture", ["a","b","c"], "manager")
+        self.assertEqual(len(result["question_ledger"]), 1)
+        self.assertEqual(result["final_audit"]["verdict"], "revise")
+        self.assertEqual(result["final_audit"]["resolutions"][0]["status"], "open")
+    def test_invalid_resolution_evidence(self):
+        class BadEvidence(FakeClient):
+            def complete(self, model, system, payload):
+                result = super().complete(model, system, payload)
+                if len(self.calls) == 7:
+                    result["resolutions"][0].update(status="resolved", evidence="not present")
+                return result
+        with self.assertRaisesRegex(ValueError, "evidence"):
+            review(BadEvidence(), "fixture", ["a","b","c"], "manager")
+    def test_missing_resolution_fails(self):
+        class Missing(FakeClient):
+            def complete(self, model, system, payload):
+                result = super().complete(model, system, payload)
+                if len(self.calls) == 7:
+                    result["resolutions"] = []
+                return result
+        with self.assertRaisesRegex(ValueError, "every prior question"):
+            review(Missing(), "fixture", ["a","b","c"], "manager")
     def test_stops_on_invalid_response(self):
         client = FakeClient(fail_at=3)
         with self.assertRaises(ValueError):
@@ -50,3 +77,4 @@ class ReviewTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
