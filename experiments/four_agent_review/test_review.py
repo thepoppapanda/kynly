@@ -32,15 +32,33 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(len(result["question_ledger"]), 1)
         self.assertEqual(result["final_audit"]["verdict"], "revise")
         self.assertEqual(result["final_audit"]["resolutions"][0]["status"], "open")
-    def test_invalid_resolution_evidence(self):
+    def test_invalid_resolution_evidence_keeps_report_and_reopens_question(self):
         class BadEvidence(FakeClient):
             def complete(self, model, system, payload):
                 result = super().complete(model, system, payload)
                 if len(self.calls) == 7:
                     result["resolutions"][0].update(status="resolved", evidence="not present")
                 return result
-        with self.assertRaisesRegex(ValueError, "evidence"):
-            review(BadEvidence(), "fixture", ["a","b","c"], "manager")
+        result = review(BadEvidence(), "fixture", ["a","b","c"], "manager")
+        audit = result["final_audit"]
+        self.assertEqual(audit["claimed_verdict"], "pass")
+        self.assertEqual(audit["verdict"], "revise")
+        self.assertEqual(audit["resolutions"][0]["claimed_status"], "resolved")
+        self.assertEqual(audit["resolutions"][0]["status"], "open")
+        self.assertEqual(audit["resolutions"][0]["evidence"], "not present")
+        self.assertEqual(audit["resolutions"][0]["evidence_validation"], "not_found_in_final_prompt")
+        self.assertEqual(len(audit["evidence_warnings"]), 1)
+    def test_exact_resolution_evidence_is_recorded(self):
+        class ValidEvidence(FakeClient):
+            def complete(self, model, system, payload):
+                result = super().complete(model, system, payload)
+                if len(self.calls) == 7:
+                    result["resolutions"][0].update(status="resolved", evidence="revised")
+                return result
+        audit = review(ValidEvidence(), "fixture", ["a","b","c"], "manager")["final_audit"]
+        self.assertEqual(audit["resolutions"][0]["evidence_validation"], "exact_quote_found")
+        self.assertEqual(audit["verdict"], "pass")
+        self.assertEqual(audit["evidence_warnings"], [])
     def test_missing_resolution_fails(self):
         class Missing(FakeClient):
             def complete(self, model, system, payload):
