@@ -36,3 +36,34 @@ Use a new timestamped output path if the file already exists. Review the JSON lo
 
 Official local API documentation: https://lmstudio.ai/docs/developer/openai-compat
 
+
+## Exclusive managed-model experiment
+
+The opt-in `--managed-models` flag runs the local Windows `lms` CLI from Python.
+It requires an empty LM Studio memory at entry and exact installed model keys
+from `lms ls --llm --json`. Pause OpenClaw/n8n or other inference clients before
+the experiment; do not run while another job may launch a model. The pilot
+refuses pre-existing models and never unloads them. A local exclusive lock
+prevents concurrent managed pilot processes, not other independent clients.
+
+Each selected model is loaded under a random pilot-owned identifier, with full
+GPU offload, 16384 context, one parallel prediction and a 600-second idle TTL.
+Only that identifier can be unloaded, and only when reported idle. Consecutive
+calls reuse the same loaded model. Both initial load and later switches are
+checked using `lms ps --json`; missing or unexpected model identities stop the
+run. Cleanup is attempted on exit and failures are diagnostic, not permission to
+unload other models. The manager does not restore models that were manually
+unloaded before the run. If the process is forcibly killed, inspect the owned
+identifier and lock before removing anything. TTL is a fallback, not a guarantee
+of cleanup.
+
+After pausing other clients and manually freeing memory, invoke:
+
+```powershell
+$output = "$env:TEMP/kynly-review-managed-$(Get-Date -Format yyyyMMdd-HHmmss).json"
+python review.py --input fixture.txt --output $output --reviewers google/gemma-3-27b deepseek-coder-33b-instruct unsloth/deepseek-r1-distill-qwen-32b --coordinator qwen/qwen3-14b --managed-models --independent-content
+```
+
+The report includes model load/unload timing. The manager has mocked tests, not
+live Windows CLI validation. Full-offload estimates are not actual VRAM usage or
+a guarantee that a model will load; LM Studio resource guardrails remain in force.
