@@ -3,7 +3,7 @@ import unittest
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
-from review import review, LocalClient, main
+from review import review, LocalClient, main, ModelFormatError, response_schema
 
 class FakeClient:
     def __init__(self, fail_at=None):
@@ -129,6 +129,36 @@ class ReviewTests(unittest.TestCase):
         client.request = lambda *_: {"choices":[{"finish_reason":"length","message":{"content":"{}"}}]}
         with self.assertRaises(ValueError):
             client.complete("a", "system", {})
+    def test_fenced_json_parsed(self):
+        client = LocalClient()
+        client.request = lambda *_: {"choices":[{"finish_reason":"stop","message":{"content":"```json\n{\"ok\":true}\n```"}}]}
+        self.assertEqual(client.complete("a","system",{}), {"ok":True})
+    def test_structured_schema_selected(self):
+        client = LocalClient(structured=True)
+        bodies=[]
+        def request(path, body):
+            bodies.append(body)
+            return {"choices":[{"finish_reason":"stop","message":{"content":"{}"}}]}
+        client.request=request
+        client.complete("a","review",{})
+        client.complete("a","coordinator",{"current":"x"})
+        client.complete("a","Perform a read-only final audit",{})
+        self.assertEqual([b["response_format"]["json_schema"]["name"] for b in bodies],
+                         ["reviewer","coordinator","final_audit"])
+        self.assertIn("resolutions",bodies[2]["response_format"]["json_schema"]["schema"]["required"])
+    def test_format_retry_captures_raw_response(self):
+        class Retry(FakeClient):
+            def __init__(self):
+                super().__init__()
+                self.invalid=True
+            def complete(self,*args):
+                if self.invalid:
+                    self.invalid=False
+                    raise ModelFormatError("Not JSON","example prose")
+                return super().complete(*args)
+        result=review(Retry(),"fixture",["a","b","c"],"manager")
+        self.assertEqual(len(result["call_trace"]),8)
+        self.assertEqual(result["call_trace"][0]["raw_model_content"],"example prose")
     def test_valid_response_parsed(self):
         client = LocalClient()
         client.request = lambda *_: {"choices":[{"finish_reason":"stop","message":{"content":json.dumps({"ok":True})}}]}
