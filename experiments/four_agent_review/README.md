@@ -81,3 +81,47 @@ were wrapped in quotation delimiters. The follow-up permits one matching outer
 quotation pair when the inner text is an exact substring, not paraphrases or
 ellipses. Replaying the captured responses verifies this fix; semantic
 resolution, scope preservation and live retesting remain human-reviewed.
+
+## Reusable team profile (version 1)
+
+`profiles/local-review.json` captures the previously validated four-model
+selection, ordered reviewer roles and criteria, coordinator model and bounded
+inference parameters. It is local trusted operator configuration, not model
+generated. The managed-mode flag remains an explicit command-line decision;
+configuration cannot grant tool permissions, change network destinations, or
+automatically authorize GPU access. The final audit still reuses reviewer 1.
+
+From the experiment directory, validate without contacting LM Studio:
+
+```powershell
+python -m unittest -v
+python review.py --team profiles/local-review.json --validate-team
+```
+
+When other inference clients are paused and memory is empty, run the same
+independent fixture using only the profile:
+
+```powershell
+$output = "$env:TEMP/kynly-profile-$(Get-Date -Format yyyyMMdd-HHmmss).json"
+python review.py --team profiles/local-review.json --input fixture.txt --output $output --managed-models --independent-content
+```
+
+The output contains a snapshot of the selected profile. Direct model flags
+remain supported, but cannot be combined with a profile. Profile validation
+does not establish model availability or actual inference quality.
+
+### Next: bounded host job admission
+
+The existing `scripts/job_queue.py`, `scripts/queue_api.py`, and
+`scripts/background_host.py` already implement persistent named-task admission,
+idempotency, an authenticated local API, and a sequential worker. Its current
+execution backend is the bounded Docker runner. The review pilot needs a
+separate explicitly allowlisted Windows-host inference task behind the same
+queue, with fixed profile and approved input/artifact paths, exclusive GPU
+admission, cancellation/timeout cleanup, crash reconciliation, and a local
+review gate. Do not mount the Docker socket or broaden existing OpenClaw agent
+tool permissions to implement this. An API/n8n submission must not supply a
+shell command or arbitrary model/profile path. Start with the bundled fixture;
+private or user-generated input admission is a later separately bounded change.
+No job-queue or production configuration changes are included in this profile
+checkpoint.
