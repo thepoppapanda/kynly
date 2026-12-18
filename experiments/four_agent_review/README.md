@@ -125,3 +125,43 @@ shell command or arbitrary model/profile path. Start with the bundled fixture;
 private or user-generated input admission is a later separately bounded change.
 No job-queue or production configuration changes are included in this profile
 checkpoint.
+
+## Skill-based review profile (version 2)
+
+The pilot now includes five trusted operator-authored Markdown skill files in
+`skills/<id>/SKILL.md`, plus a versioned public-reference rubric in `rubrics/`.
+The format deliberately uses simple three-field frontmatter (name, version,
+description), then a Markdown body. Version 2 profiles reference the exact
+skill and rubric versions. The loader rejects missing, reordered, unknown,
+mismatched or oversized assets and prevents resolved paths outside the trusted
+library. It composes the foundation in a deterministic order, recording
+SHA-256 file digests in the report. A digest records actual content, not a
+signature or proof of trust. Operators must review changes before use.
+All four agent roles receive this common foundation; stage-specific schemas,
+tool restrictions, and code-enforced resource and validation rules are not
+changed. No skills grant permissions or execute commands.
+
+The public-reference rubric is derived from publicly documented Terminal-Bench
+guidelines, not any private or project-specific Frontier Terminal Bench rubric.
+Independent practice and explicitly authorized non-confidential content only.
+
+The version 1 `profiles/local-review.json` is unchanged for comparison.
+Validate the new profile without loading models:
+
+```powershell
+python -m unittest -v
+python review.py --team profiles/local-review-skills.json --validate-team
+```
+
+Then, during an exclusive LM Studio session with memory empty:
+
+```powershell
+$output = "$env:TEMP/kynly-skills-$(Get-Date -Format yyyyMMdd-HHmmss).json"
+python review.py --team profiles/local-review-skills.json --input fixture.txt --output $output --managed-models --independent-content
+```
+
+The report includes a snapshot of the profile and asset manifest. Compare
+quality and scope preservation against the previous baseline. The five
+foundations do not establish project-specific compliance or proven model
+quality. Reviewer-specific and coordinator-specific skills are subsequent
+phases. No changes are made to OpenClaw or the production queue.
