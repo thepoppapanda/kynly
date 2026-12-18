@@ -1,0 +1,45 @@
+"""Validated, local-only four-agent team profiles."""
+import json
+import math
+from pathlib import Path
+
+ROLE_IDS = ("specification", "implementation", "verification")
+
+def bounded_string(value, name, limit):
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        raise ValueError(f"Invalid {name}")
+    return value.strip()
+
+def load_team(path):
+    raw = Path(path).read_bytes()
+    if len(raw) > 32768:
+        raise ValueError("Team profile exceeds 32 KiB")
+    data = json.loads(raw.decode("utf-8-sig"))
+    if not isinstance(data, dict) or set(data) != {"version","name","reviewers","coordinator","inference"}:
+        raise ValueError("Unexpected team profile fields")
+    if type(data["version"]) is not int or data["version"] != 1:
+        raise ValueError("Unsupported team profile version")
+    name = bounded_string(data["name"], "team name", 100)
+    reviewers = data["reviewers"]
+    if not isinstance(reviewers, list) or len(reviewers) != 3:
+        raise ValueError("Exactly three reviewers required")
+    normalized = []
+    for item, expected in zip(reviewers, ROLE_IDS):
+        if not isinstance(item, dict) or set(item) != {"role","model","criteria"} or item["role"] != expected:
+            raise ValueError(f"Expected reviewer role {expected}")
+        normalized.append({"role":expected, "model":bounded_string(item["model"], "model", 200),
+                           "criteria":bounded_string(item["criteria"], "criteria", 1500)})
+    coordinator = data["coordinator"]
+    if not isinstance(coordinator, dict) or set(coordinator) != {"model"}:
+        raise ValueError("Expected coordinator model")
+    inference = data["inference"]
+    if not isinstance(inference, dict) or set(inference) != {"temperature","max_tokens"}:
+        raise ValueError("Invalid inference configuration")
+    temperature, maximum = inference["temperature"], inference["max_tokens"]
+    if type(temperature) not in (int,float) or not math.isfinite(temperature) or not 0 <= temperature <= 1:
+        raise ValueError("Temperature must be between 0 and 1")
+    if type(maximum) is not int or not 512 <= maximum <= 4096:
+        raise ValueError("max_tokens must be 512 to 4096")
+    return {"version":1,"name":name,"reviewers":normalized,
+            "coordinator":{"model":bounded_string(coordinator["model"],"coordinator model",200)},
+            "inference":{"temperature":temperature,"max_tokens":maximum}}
