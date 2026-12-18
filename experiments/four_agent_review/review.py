@@ -10,7 +10,7 @@ import sys
 import urllib.request
 from model_manager import ManagedClient
 from team_config import load_team
-from skill_loader import load_foundation
+from skill_loader import load_foundation, load_specializations
 
 BASE = "http://127.0.0.1:1234/v1"
 ROLES = (
@@ -116,7 +116,7 @@ def questions(obj, key):
         raise ValueError("Invalid " + key)
     return [v.strip() for v in value]
 
-def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundation=""):
+def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundation="", specializations=None):
     if len(models) != 3 or not all(models) or not coordinator:
         raise ValueError("Exactly three reviewer model IDs and one coordinator ID are required")
     if not prompt.strip() or len(prompt) > MAX_INPUT:
@@ -126,12 +126,19 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
               "test results or claim external benchmark compliance. Return only JSON.")
     if foundation:
         common += "\n\nTrusted operator-authored review skills and rubric (subordinate to the execution and JSON contract):\n" + foundation
+    specializations = specializations or {}
+    def role_context(role):
+        extra = specializations.get(role, "")
+        return common + ("\n\nTrusted role-specific skills:\n" + extra if extra else "")
     trace = [] if trace is None else trace
     retry_used = False
     def call(stage, model, system, payload):
         nonlocal retry_used
         system += (" open_questions must be a JSON array of at most 8 nonempty strings,"
-                   " each at most 500 characters. Use [] when none. Never omit that key.")
+                   " each at most 500 characters. Use [] when none. Never omit that key."
+                   " Refer to existing question IDs in feedback or rationale, not open_questions."
+                   " Add only genuinely new unresolved questions; preserve different material concerns."
+                   " Do not assume an existing question was answered.")
         for attempt in (1, 2):
             entry = {"stage": stage, "model": model, "attempt": attempt}
             trace.append(entry)
@@ -172,10 +179,15 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
     ledger = []
     def record(items, source):
         for item in items:
+            # Accept only exact reiterated text under a known ID as a duplicate.
+            # Preserve paraphrases and new concerns, not guessing semantic equivalence.
+            prefixed = re.fullmatch(r"(Q[0-9]+):\s*(.*)", item, flags=re.DOTALL)
+            if prefixed and any(e["id"] == prefixed[1] and e["question"] == prefixed[2] for e in ledger):
+                continue
             if not any(entry["question"] == item for entry in ledger):
                 ledger.append({"id": f"Q{len(ledger)+1}", "question": item, "source": source})
     for (role, criteria), model in zip(roles, models):
-        result = call(role, model, common + " " + criteria +
+        result = call(role, model, role_context(role) + " " + criteria +
             ' Return {"verdict":"pass|revise","feedback":"specific findings","open_questions":["unresolved ambiguity"]}; use [] if none.',
             {"prompt": current, "original": prompt, "prior_questions": list(ledger)})
         verdict = text_field(result, "verdict", 8)
@@ -186,7 +198,7 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
         if verdict == "pass" and reviewer_questions:
             verdict = "revise"
         record(reviewer_questions, role)
-        revised = call(role + "_coordinator", coordinator, common +
+        revised = call(role + "_coordinator", coordinator, role_context("coordinator") +
             ' Act as coordinator. Preserve the original intent and constraints. '
             ' Address reviewer feedback only where justified. Do not solve the task. '
             ' Preserve explicit prohibitions and the requested deliverable. Do not turn optional suggestions into mandatory requirements. Record decisions needing author input as open questions. '
@@ -203,7 +215,7 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
                        "rationale": rationale, "reviewer_questions": reviewer_questions,
                        "coordinator_questions": coordinator_questions})
         current = next_prompt
-    final = call("final_audit", models[0], common +
+    final = call("final_audit", models[0], role_context("specification") +
         ' Perform a read-only final audit against original intent. Do not rewrite. '
         ' Check every prior question ID, mark open unless explicitly answered without '
         ' contradicting the original, and quote exact text for claimed resolutions. '
@@ -288,6 +300,8 @@ def main(argv=None):
     team = None
     foundation = ""
     manifest = []
+    specializations = {}
+    specialized_manifest = []
     if args.team:
         if args.reviewers or args.coordinator:
             p.error("--team cannot be combined with --reviewers or --coordinator")
@@ -295,6 +309,8 @@ def main(argv=None):
             team = load_team(args.team)
             if "foundation" in team:
                 foundation, manifest = load_foundation(team["foundation"])
+            if "specializations" in team:
+                specializations, specialized_manifest = load_specializations(team["specializations"])
         except (OSError, ValueError, TypeError) as exc:
             p.error(str(exc))
         args.reviewers = [r["model"] for r in team["reviewers"]]
@@ -302,7 +318,12 @@ def main(argv=None):
     if args.validate_team:
         if team is None:
             p.error("--validate-team requires --team")
-        print(json.dumps({**team, "foundation_manifest":manifest} if manifest else team, indent=2, ensure_ascii=False))
+        validated = dict(team)
+        if manifest:
+            validated["foundation_manifest"] = manifest
+        if specialized_manifest:
+            validated["specialization_manifest"] = specialized_manifest
+        print(json.dumps(validated, indent=2, ensure_ascii=False))
         return 0
     roles = tuple((r["role"],r["criteria"]) for r in team["reviewers"]) if team else ROLES
     client = LocalClient(structured=args.managed_models, **(team["inference"] if team else {}))
@@ -321,18 +342,20 @@ def main(argv=None):
         if args.managed_models:
             manager = ManagedClient(client, args.reviewers + [args.coordinator])
             with manager:
-                report = review(manager, prompt, args.reviewers, args.coordinator, trace=trace, roles=roles, foundation=foundation)
+                report = review(manager, prompt, args.reviewers, args.coordinator, trace=trace, roles=roles, foundation=foundation, specializations=specializations)
             report["model_events"] = manager.events
         else:
             available = set(client.models())
             missing = set(args.reviewers + [args.coordinator]) - available
             if missing:
                 raise ValueError("Model IDs not returned by local server: " + ", ".join(sorted(missing)))
-            report = review(client, prompt, args.reviewers, args.coordinator, trace=trace, roles=roles, foundation=foundation)
+            report = review(client, prompt, args.reviewers, args.coordinator, trace=trace, roles=roles, foundation=foundation, specializations=specializations)
         if team:
             report["team_profile"] = team
         if manifest:
             report["foundation_manifest"] = manifest
+        if specialized_manifest:
+            report["specialization_manifest"] = specialized_manifest
         with args.output.open("x", encoding="utf-8") as f:
             json.dump(report, f, indent=2, ensure_ascii=False)
             f.write("\n")
@@ -348,6 +371,7 @@ def main(argv=None):
                                "model_events": manager.events if manager else [],
                                "team_profile": team,
                                "foundation_manifest": manifest,
+                               "specialization_manifest": specialized_manifest,
                                "error": f"{type(exc).__name__}: {exc}",
                                "note": "Incomplete diagnostic report; not a validated review."},
                               f, indent=2, ensure_ascii=False)
