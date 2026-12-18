@@ -43,19 +43,21 @@ def load_foundation(config, root=ROOT):
     manifest = []
     for ref in refs:
         data = bounded_read(root, Path("skills") / ref["id"] / "SKILL.md")
-        text = data.decode("utf-8")
-        parts = text.split("---", 2)
-        if len(parts) != 3 or parts[0].strip() or not parts[1].startswith("\n"):
+        # Git and Windows editors may write CRLF, LF, or an optional UTF-8 BOM.
+        # Normalize line boundaries for parsing only; fingerprint the raw bytes.
+        lines = data.decode("utf-8-sig").splitlines()
+        if not lines or lines[0] != "---" or "---" not in lines[1:]:
             raise ValueError("Missing skill frontmatter")
+        end = lines.index("---", 1)
         fields = {}
-        for line in parts[1].strip().splitlines():
+        for line in lines[1:end]:
             key, sep, value = line.partition(":")
             if not sep or key in fields or not value.strip():
                 raise ValueError("Invalid skill frontmatter")
             fields[key] = value.strip()
         if set(fields) != {"name","version","description"} or fields["name"] != ref["id"] or fields["version"] != ref["version"]:
             raise ValueError("Skill identity/version mismatch")
-        body = parts[2].strip()
+        body = "\n".join(lines[end+1:]).strip()
         if not body:
             raise ValueError("Empty skill body")
         entries.append(f"Skill: {ref['id']} ({ref['version']})\n{body}")
@@ -64,7 +66,7 @@ def load_foundation(config, root=ROOT):
     if ref["id"] != "terminal-bench-public-v1":
         raise ValueError("Unknown public rubric")
     data = bounded_read(root, Path("rubrics") / (ref["id"] + ".json"))
-    rubric = json.loads(data.decode("utf-8"))
+    rubric = json.loads(data.decode("utf-8-sig"))
     if not isinstance(rubric, dict) or rubric.get("id") != ref["id"] or rubric.get("version") != ref["version"] or rubric.get("status") != "public-reference-only":
         raise ValueError("Rubric identity/version/status mismatch")
     criteria = rubric.get("criteria")
