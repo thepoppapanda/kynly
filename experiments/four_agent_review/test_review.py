@@ -30,6 +30,20 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(result["final_prompt"], "independent fixture revised revised revised")
         self.assertEqual(result["status"], "human_review_required")
         self.assertEqual(result["distinct_reviewer_models"], 3)
+    def test_exact_question_reference_deduplicated_but_new_concern_preserved(self):
+        class Repeat(FakeClient):
+            def complete(self,model,system,payload):
+                result=super().complete(model,system,payload)
+                if len(self.calls)==2:
+                    result["open_questions"]=["Q1: Define acceptance","Q1: Define input format"]
+                return result
+        report=review(Repeat(),"fixture",["a","b","c"],"manager")
+        self.assertEqual([q["question"] for q in report["question_ledger"]],
+                         ["Define acceptance","Q1: Define input format"])
+        self.assertEqual(report["stages"][0]["coordinator_questions"],
+                         ["Q1: Define acceptance","Q1: Define input format"])
+        self.assertEqual(report["final_audit"]["questions_audited"],2)
+
     def test_question_persists_and_blocks_pass(self):
         result = review(FakeClient(), "fixture", ["a","b","c"], "manager")
         self.assertEqual(len(result["question_ledger"]), 1)
