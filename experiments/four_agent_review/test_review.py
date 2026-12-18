@@ -62,6 +62,20 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(audit["resolutions"][0]["evidence_validation"], "exact_quote_found")
         self.assertEqual(audit["verdict"], "pass")
         self.assertEqual(audit["evidence_warnings"], [])
+    def test_wrapped_literal_quote_accepted_but_ellipsis_rejected(self):
+        class Quotes(FakeClient):
+            def __init__(self, evidence):
+                super().__init__()
+                self.evidence = evidence
+            def complete(self, model, system, payload):
+                result = super().complete(model, system, payload)
+                if len(self.calls) == 7:
+                    result["resolutions"][0].update(status="resolved", evidence=self.evidence)
+                return result
+        good = review(Quotes('"fixture revised"'), "fixture", ["a","b","c"], "manager")["final_audit"]
+        self.assertEqual(good["resolutions"][0]["evidence_validation"], "exact_quote_found_after_unwrap")
+        bad = review(Quotes('"fixture ... revised"'), "fixture", ["a","b","c"], "manager")["final_audit"]
+        self.assertEqual(bad["resolutions"][0]["status"], "open")
     def test_missing_resolution_remains_open(self):
         class Missing(FakeClient):
             def complete(self, model, system, payload):
