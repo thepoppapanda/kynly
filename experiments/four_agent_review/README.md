@@ -69,3 +69,15 @@ live Windows CLI validation. Full-offload estimates are not actual VRAM usage or
 a guarantee that a model will load; LM Studio resource guardrails remain in force.
 
 Managed mode requests role-specific JSON schemas through LM Studio structured output. A single fenced JSON object is also accepted; arbitrary prose is not. Invalid model text is retained up to 12,000 characters for diagnosis and shares the existing one-retry budget. Model/backend capability and real inference results remain to be verified.
+
+## Live Windows multi-model checkpoint
+
+User-reported test at commit 746509d: 21 unit tests passed; 7 calls across four
+models completed in 213.052 seconds, including 82.109 seconds of model lifecycle
+events. All 7 loads/unloads succeeded and LM Studio was empty at exit. All 11
+ledger questions were addressed in the final audit; the auditor returned revise.
+Eight claimed resolutions were rejected because their otherwise exact quotes
+were wrapped in quotation delimiters. The follow-up permits one matching outer
+quotation pair when the inner text is an exact substring, not paraphrases or
+ellipses. Replaying the captured responses verifies this fix; semantic
+resolution, scope preservation and live retesting remain human-reviewed.
