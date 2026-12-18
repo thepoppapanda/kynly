@@ -1,0 +1,71 @@
+{
+  "version": 3,
+  "name": "local-four-model-review-with-specification-skills",
+  "reviewers": [
+    {
+      "role": "specification",
+      "model": "google/gemma-3-27b",
+      "criteria": "Find ambiguous requirements, hidden assumptions and unclear success criteria."
+    },
+    {
+      "role": "implementation",
+      "model": "deepseek-coder-33b-instruct",
+      "criteria": "Evaluate feasibility, environment assumptions, dependencies and reproducibility."
+    },
+    {
+      "role": "verification",
+      "model": "unsloth/deepseek-r1-distill-qwen-32b",
+      "criteria": "Evaluate observable acceptance tests, edge cases and whether success can be measured."
+    }
+  ],
+  "coordinator": {
+    "model": "qwen/qwen3-14b"
+  },
+  "inference": {
+    "temperature": 0.2,
+    "max_tokens": 4096
+  },
+  "foundation": {
+    "skills": [
+      {
+        "id": "benchmark-standards",
+        "version": "1.0.0"
+      },
+      {
+        "id": "critical-analysis",
+        "version": "1.0.0"
+      },
+      {
+        "id": "scope-preservation",
+        "version": "1.0.0"
+      },
+      {
+        "id": "evidence-validation",
+        "version": "1.0.0"
+      },
+      {
+        "id": "structured-reporting",
+        "version": "1.0.0"
+      }
+    ],
+    "rubric": {
+      "id": "terminal-bench-public-v1",
+      "version": "1.0.0"
+    }
+  },
+  "specializations": {
+    "specification": [
+      {
+        "id": "requirements-analysis",
+        "version": "1.0.0"
+      },
+      {
+        "id": "difficulty-assessment",
+        "version": "1.0.0"
+      }
+    ],
+    "implementation": [],
+    "verification": [],
+    "coordinator": []
+  }
+}
