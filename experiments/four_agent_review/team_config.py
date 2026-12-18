@@ -2,7 +2,7 @@
 import json
 import math
 from pathlib import Path
-from skill_loader import reference
+from skill_loader import reference, SPECIALIZATION_IDS
 
 ROLE_IDS = ("specification", "implementation", "verification")
 
@@ -16,11 +16,13 @@ def load_team(path):
     if len(raw) > 32768:
         raise ValueError("Team profile exceeds 32 KiB")
     data = json.loads(raw.decode("utf-8-sig"))
-    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] not in (1,2):
+    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] not in (1,2,3):
         raise ValueError("Unsupported team profile version")
     expected = {"version","name","reviewers","coordinator","inference"}
-    if data["version"] == 2:
+    if data["version"] >= 2:
         expected.add("foundation")
+    if data["version"] == 3:
+        expected.add("specializations")
     if set(data) != expected:
         raise ValueError("Unexpected team profile fields")
     name = bounded_string(data["name"], "team name", 100)
@@ -47,9 +49,14 @@ def load_team(path):
     result = {"version":data["version"],"name":name,"reviewers":normalized,
             "coordinator":{"model":bounded_string(coordinator["model"],"coordinator model",200)},
             "inference":{"temperature":temperature,"max_tokens":maximum}}
-    if data["version"] == 2:
+    if data["version"] >= 2:
         f = data["foundation"]
         if not isinstance(f,dict) or set(f)!={"skills","rubric"} or not isinstance(f["skills"],list):
             raise ValueError("Invalid foundation")
         result["foundation"] = {"skills":[reference(r) for r in f["skills"]],"rubric":reference(f["rubric"])}
+    if data["version"] == 3:
+        roles = data["specializations"]
+        if not isinstance(roles, dict) or set(roles) != set(SPECIALIZATION_IDS) or any(not isinstance(v, list) for v in roles.values()):
+            raise ValueError("Invalid specializations")
+        result["specializations"] = {role: [reference(r) for r in refs] for role, refs in roles.items()}
     return result
