@@ -183,7 +183,7 @@ def review(client, prompt, models, coordinator, trace=None):
         revised = call(role + "_coordinator", coordinator, common +
             ' Act as coordinator. Preserve the original intent and constraints. '
             ' Address reviewer feedback only where justified. Do not solve the task. '
-            ' Do not silently invent requirements. Record decisions needing author input as open questions. '
+            ' Preserve explicit prohibitions and the requested deliverable. Do not turn optional suggestions into mandatory requirements. Record decisions needing author input as open questions. '
             ' Return {"prompt":"complete revised prompt","rationale":"changes and unresolved issues","open_questions":["unresolved ambiguity"]}; use [] if none.',
             {"original": prompt, "current": current, "reviewer": role,
              "verdict": verdict, "feedback": feedback, "prior_questions": list(ledger)})
@@ -201,7 +201,7 @@ def review(client, prompt, models, coordinator, trace=None):
         ' Perform a read-only final audit against original intent. Do not rewrite. '
         ' Check every prior question ID, mark open unless explicitly answered without '
         ' contradicting the original, and quote exact text for claimed resolutions. '
-        ' Identify new contradictions or subjective criteria. '
+        ' Identify removed original requirements, invented mandatory constraints, contradictions or subjective criteria. '
         ' Return {"verdict":"pass|revise","feedback":"findings","open_questions":[],'
         '"resolutions":[{"id":"Q1","status":"open|resolved","evidence":"exact quote or reason"}]}.',
         {"original": prompt, "prompt": current, "prior_questions": ledger})
@@ -225,14 +225,21 @@ def review(client, prompt, models, coordinator, trace=None):
         evidence = text_field(item, "evidence", 1000)
         if issue_id not in expected or issue_id in seen or status not in ("open", "resolved"):
             raise ValueError("Invalid final audit resolution")
-        if status == "resolved" and evidence not in current:
+        # A model may put quotation delimiters around an otherwise literal excerpt.
+        # Allow one matching pair only; do not normalize wording or ellipses.
+        unwrapped = (evidence[1:-1] if len(evidence) >= 3 and
+                     ((evidence[0], evidence[-1]) in {('"','"'), ("“","”"), ("‘","’"), ("'","'")})
+                     else "")
+        quoted_match = evidence in current
+        wrapper_match = bool(unwrapped.strip() and unwrapped in current)
+        if status == "resolved" and not (quoted_match or wrapper_match):
             # Keep the model's claim for diagnosis, but do not accept it.
             item["claimed_status"] = status
             item["status"] = "open"
             item["evidence_validation"] = "not_found_in_final_prompt"
             evidence_warnings.append(f"{issue_id}: claimed resolution quote not found in final prompt")
         elif status == "resolved":
-            item["evidence_validation"] = "exact_quote_found"
+            item["evidence_validation"] = "exact_quote_found" if quoted_match else "exact_quote_found_after_unwrap"
         else:
             item["evidence_validation"] = "not_applicable"
         seen.add(issue_id)
