@@ -9,6 +9,7 @@ from pathlib import Path
 import sys
 import urllib.request
 from model_manager import ManagedClient
+from team_config import load_team
 
 BASE = "http://127.0.0.1:1234/v1"
 ROLES = (
@@ -62,8 +63,10 @@ def response_schema(system, payload):
     return {"type":"json_schema","json_schema":{"name":name,"strict":True,"schema":schema}}
 
 class LocalClient:
-    def __init__(self, timeout=180, structured=False):
+    def __init__(self, timeout=180, structured=False, temperature=0.2, max_tokens=None):
         self.structured = structured
+        self.temperature = temperature
+        self.max_tokens = max_tokens if max_tokens is not None else (4096 if structured else 3072)
         self.timeout = timeout
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
         self.headers = {"Content-Type": "application/json"}
@@ -84,7 +87,7 @@ class LocalClient:
 
     def complete(self, model, system, payload):
         body = {
-            "model": model, "stream": False, "temperature": 0.2, "max_tokens": 4096 if self.structured else 3072,
+            "model": model, "stream": False, "temperature": self.temperature, "max_tokens": self.max_tokens,
             "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
         }
@@ -112,7 +115,7 @@ def questions(obj, key):
         raise ValueError("Invalid " + key)
     return [v.strip() for v in value]
 
-def review(client, prompt, models, coordinator, trace=None):
+def review(client, prompt, models, coordinator, trace=None, roles=ROLES):
     if len(models) != 3 or not all(models) or not coordinator:
         raise ValueError("Exactly three reviewer model IDs and one coordinator ID are required")
     if not prompt.strip() or len(prompt) > MAX_INPUT:
@@ -168,7 +171,7 @@ def review(client, prompt, models, coordinator, trace=None):
         for item in items:
             if not any(entry["question"] == item for entry in ledger):
                 ledger.append({"id": f"Q{len(ledger)+1}", "question": item, "source": source})
-    for (role, criteria), model in zip(ROLES, models):
+    for (role, criteria), model in zip(roles, models):
         result = call(role, model, common + " " + criteria +
             ' Return {"verdict":"pass|revise","feedback":"specific findings","open_questions":["unresolved ambiguity"]}; use [] if none.',
             {"prompt": current, "original": prompt, "prior_questions": list(ledger)})
@@ -272,12 +275,30 @@ def main(argv=None):
     p.add_argument("--output", type=Path)
     p.add_argument("--reviewers", nargs=3, metavar="MODEL")
     p.add_argument("--coordinator")
+    p.add_argument("--team", type=Path, help="Local versioned team profile; mutually exclusive with direct model flags.")
+    p.add_argument("--validate-team", action="store_true", help="Validate and print profile without contacting LM Studio.")
     p.add_argument("--managed-models", action="store_true",
                    help="Exclusive opt-in: require empty LM Studio; load/unload only pilot-owned models. Pause other clients first.")
     p.add_argument("--independent-content", action="store_true",
                    help="Confirm independently authored practice or otherwise authorized non-confidential content.")
     args = p.parse_args(argv)
-    client = LocalClient(structured=args.managed_models)
+    team = None
+    if args.team:
+        if args.reviewers or args.coordinator:
+            p.error("--team cannot be combined with --reviewers or --coordinator")
+        try:
+            team = load_team(args.team)
+        except (OSError, ValueError, TypeError) as exc:
+            p.error(str(exc))
+        args.reviewers = [r["model"] for r in team["reviewers"]]
+        args.coordinator = team["coordinator"]["model"]
+    if args.validate_team:
+        if team is None:
+            p.error("--validate-team requires --team")
+        print(json.dumps(team, indent=2, ensure_ascii=False))
+        return 0
+    roles = tuple((r["role"],r["criteria"]) for r in team["reviewers"]) if team else ROLES
+    client = LocalClient(structured=args.managed_models, **(team["inference"] if team else {}))
     if args.list_models:
         print("\n".join(client.models()))
         return 0
@@ -293,14 +314,16 @@ def main(argv=None):
         if args.managed_models:
             manager = ManagedClient(client, args.reviewers + [args.coordinator])
             with manager:
-                report = review(manager, prompt, args.reviewers, args.coordinator, trace=trace)
+                report = review(manager, prompt, args.reviewers, args.coordinator, trace=trace, roles=roles)
             report["model_events"] = manager.events
         else:
             available = set(client.models())
             missing = set(args.reviewers + [args.coordinator]) - available
             if missing:
                 raise ValueError("Model IDs not returned by local server: " + ", ".join(sorted(missing)))
-            report = review(client, prompt, args.reviewers, args.coordinator, trace=trace)
+            report = review(client, prompt, args.reviewers, args.coordinator, trace=trace, roles=roles)
+        if team:
+            report["team_profile"] = team
         with args.output.open("x", encoding="utf-8") as f:
             json.dump(report, f, indent=2, ensure_ascii=False)
             f.write("\n")
@@ -314,6 +337,7 @@ def main(argv=None):
                     json.dump({"status": "failed", "original": prompt, "call_trace": trace,
                                "failed_stage": trace[-1]["stage"] if trace else "managed_preflight",
                                "model_events": manager.events if manager else [],
+                               "team_profile": team,
                                "error": f"{type(exc).__name__}: {exc}",
                                "note": "Incomplete diagnostic report; not a validated review."},
                               f, indent=2, ensure_ascii=False)
