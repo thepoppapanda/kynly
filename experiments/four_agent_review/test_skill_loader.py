@@ -33,6 +33,19 @@ class SkillTests(unittest.TestCase):
             value=copy.deepcopy(self.team["foundation"]); mutate(value)
             with self.assertRaises(ValueError):
                 load_foundation(value)
+    def test_windows_crlf_and_bom_match_lf_skill_content(self):
+        baseline, original_manifest = load_foundation(self.team["foundation"])
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            shutil.copytree(ROOT/"skills",root/"skills")
+            shutil.copytree(ROOT/"rubrics",root/"rubrics")
+            paths = list((root/"skills").rglob("SKILL.md")) + list((root/"rubrics").glob("*.json"))
+            for path in paths:
+                content = path.read_text(encoding="utf-8-sig").replace("\n","\r\n")
+                path.write_bytes(content.encode("utf-8-sig"))
+            actual, manifest = load_foundation(self.team["foundation"],root)
+            self.assertEqual(actual,baseline)
+            self.assertNotEqual(manifest[0]["sha256"],original_manifest[0]["sha256"])
     def test_corrupted_file_metadata_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
