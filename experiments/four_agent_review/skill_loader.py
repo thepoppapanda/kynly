@@ -30,6 +30,27 @@ def bounded_read(root, relative):
         raise ValueError("Skill or rubric exceeds 8 KiB")
     return data
 
+def load_skill(ref, root=ROOT):
+    data = bounded_read(root, Path("skills") / ref["id"] / "SKILL.md")
+    # Git and Windows editors may write CRLF, LF, or an optional UTF-8 BOM.
+    # Normalize line boundaries for parsing only; fingerprint the raw bytes.
+    lines = data.decode("utf-8-sig").splitlines()
+    if not lines or lines[0] != "---" or "---" not in lines[1:]:
+        raise ValueError("Missing skill frontmatter")
+    end = lines.index("---", 1)
+    fields = {}
+    for line in lines[1:end]:
+        key, sep, value = line.partition(":")
+        if not sep or key in fields or not value.strip():
+            raise ValueError("Invalid skill frontmatter")
+        fields[key] = value.strip()
+    if set(fields) != {"name","version","description"} or fields["name"] != ref["id"] or fields["version"] != ref["version"]:
+        raise ValueError("Skill identity/version mismatch")
+    body = "\n".join(lines[end+1:]).strip()
+    if not body:
+        raise ValueError("Empty skill body")
+    return f"Skill: {ref['id']} ({ref['version']})\n{body}", {**ref,"kind":"skill","sha256":hashlib.sha256(data).hexdigest()}
+
 def load_foundation(config, root=ROOT):
     if not isinstance(config, dict) or set(config) != {"skills","rubric"}:
         raise ValueError("Invalid foundation configuration")
@@ -42,26 +63,9 @@ def load_foundation(config, root=ROOT):
     entries = []
     manifest = []
     for ref in refs:
-        data = bounded_read(root, Path("skills") / ref["id"] / "SKILL.md")
-        # Git and Windows editors may write CRLF, LF, or an optional UTF-8 BOM.
-        # Normalize line boundaries for parsing only; fingerprint the raw bytes.
-        lines = data.decode("utf-8-sig").splitlines()
-        if not lines or lines[0] != "---" or "---" not in lines[1:]:
-            raise ValueError("Missing skill frontmatter")
-        end = lines.index("---", 1)
-        fields = {}
-        for line in lines[1:end]:
-            key, sep, value = line.partition(":")
-            if not sep or key in fields or not value.strip():
-                raise ValueError("Invalid skill frontmatter")
-            fields[key] = value.strip()
-        if set(fields) != {"name","version","description"} or fields["name"] != ref["id"] or fields["version"] != ref["version"]:
-            raise ValueError("Skill identity/version mismatch")
-        body = "\n".join(lines[end+1:]).strip()
-        if not body:
-            raise ValueError("Empty skill body")
-        entries.append(f"Skill: {ref['id']} ({ref['version']})\n{body}")
-        manifest.append({**ref,"kind":"skill","sha256":hashlib.sha256(data).hexdigest()})
+        entry, asset = load_skill(ref, root)
+        entries.append(entry)
+        manifest.append(asset)
     ref = reference(config["rubric"])
     if ref["id"] != "terminal-bench-public-v1":
         raise ValueError("Unknown public rubric")
@@ -81,3 +85,31 @@ def load_foundation(config, root=ROOT):
     if len(combined) > 12000:
         raise ValueError("Combined foundation exceeds 12000 characters")
     return combined, manifest
+
+
+SPECIALIZATION_IDS = {
+    "specification": ("requirements-analysis", "difficulty-assessment"),
+    "implementation": (),
+    "verification": (),
+    "coordinator": (),
+}
+
+def load_specializations(config, root=ROOT):
+    if not isinstance(config, dict) or set(config) != set(SPECIALIZATION_IDS):
+        raise ValueError("Invalid specialization role mapping")
+    texts, manifest = {}, []
+    for role, approved in SPECIALIZATION_IDS.items():
+        if not isinstance(config[role], list):
+            raise ValueError("Expected specialization skill list")
+        refs = [reference(r) for r in config[role]]
+        if tuple(r["id"] for r in refs) != approved:
+            raise ValueError("Invalid specialization skill assignment: " + role)
+        entries = []
+        for ref in refs:
+            entry, asset = load_skill(ref, root)
+            entries.append(entry)
+            manifest.append({**asset, "role": role})
+        texts[role] = "\n\n".join(entries)
+        if len(texts[role]) > 6000:
+            raise ValueError("Combined role skills exceed 6000 characters")
+    return texts, manifest
