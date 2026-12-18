@@ -165,3 +165,28 @@ quality and scope preservation against the previous baseline. The five
 foundations do not establish project-specific compliance or proven model
 quality. Reviewer-specific and coordinator-specific skills are subsequent
 phases. No changes are made to OpenClaw or the production queue.
+
+## Specification specialization (version 3)
+
+The version 3 profile `profiles/local-review-specialized.json` adds
+requirements-analysis and difficulty-assessment to the specification reviewer
+and its read-only final audit only. The role map is explicitly validated,
+and the report records each role-specific asset's version, role and digest in
+a separate specialization manifest. Version 1 and 2 profiles remain usable.
+The question ledger avoids exact duplicates, including exact repeats prefixed
+with their existing question ID. Models are asked to use prior IDs in prose;
+paraphrased or differently worded concerns are deliberately retained rather
+than silently merged. The full model output remains in the call trace.
+
+Validate and compare against the same independent fixture:
+
+```powershell
+python -m unittest -v
+python review.py --team profiles/local-review-specialized.json --validate-team
+$output = "$env:TEMP/kynly-specialized-$(Get-Date -Format yyyyMMdd-HHmmss).json"
+python review.py --team profiles/local-review-specialized.json --input fixture.txt --output $output --managed-models --independent-content
+```
+
+Run managed inference only with exclusive LM Studio access and no models
+already loaded. The report is advisory; it proves neither difficulty tier
+nor compliance with any private benchmark. No production integration.
