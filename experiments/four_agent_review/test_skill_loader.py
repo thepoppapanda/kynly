@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from review import main
-from skill_loader import FOUNDATION_IDS, load_foundation, load_specializations, REVIEWER_SPECIALIZATION_IDS
+from skill_loader import FOUNDATION_IDS, load_foundation, load_specializations, REVIEWER_SPECIALIZATION_IDS, FULL_SPECIALIZATION_IDS
 from team_config import load_team
 from test_review import FakeClient
 
@@ -161,6 +161,38 @@ class SkillTests(unittest.TestCase):
                 self.assertEqual(main(["--team",str(profile),"--input",str(inp),"--output",str(out),"--independent-content"]),0)
             report=json.loads(out.read_text(encoding="utf-8"))
             self.assertEqual(len(report["specialization_manifest"]),7)
+            self.assertEqual(len(report["foundation_manifest"]),6)
+            self.assertEqual(len(report["call_trace"]),7)
+
+    def test_full_team_profile_scoped_injection(self):
+        profile=ROOT/"profiles"/"local-review-full.json"
+        team=load_team(profile)
+        texts, manifest=load_specializations(team["specializations"],profile_version=5)
+        self.assertEqual(len(manifest),10)
+        self.assertEqual([m["id"] for m in manifest if m["role"]=="coordinator"],
+                         list(FULL_SPECIALIZATION_IDS["coordinator"]))
+        with self.assertRaises(ValueError):
+            load_specializations(team["specializations"],profile_version=4)
+        roles=("specification","coordinator","implementation","coordinator",
+               "verification","coordinator","specification")
+        class Sim(FakeClient):
+            def models(self):
+                return [r["model"] for r in team["reviewers"]]+[team["coordinator"]["model"]]
+            def complete(self,model,system,payload):
+                for sid in FOUNDATION_IDS:
+                    assert "Skill: "+sid in system
+                for role, ids in FULL_SPECIALIZATION_IDS.items():
+                    for sid in ids:
+                        assert ("Skill: "+sid in system)==(role==roles[len(self.calls)])
+                return super().complete(model,system,payload)
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            inp=root/"input.txt"; inp.write_text("fixture",encoding="utf-8")
+            out=root/"out.json"
+            with patch("review.LocalClient",return_value=Sim()):
+                self.assertEqual(main(["--team",str(profile),"--input",str(inp),"--output",str(out),"--independent-content"]),0)
+            report=json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(len(report["specialization_manifest"]),10)
             self.assertEqual(len(report["foundation_manifest"]),6)
             self.assertEqual(len(report["call_trace"]),7)
 
