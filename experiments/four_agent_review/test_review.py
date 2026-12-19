@@ -58,6 +58,21 @@ class ReviewTests(unittest.TestCase):
                          ["Q1","Q99","Define input format"])
         self.assertEqual(report["final_audit"]["questions_audited"],3)
 
+    def test_exact_suffixed_reference_deduplicated_only_for_known_ids(self):
+        class Repeat(FakeClient):
+            def complete(self,model,system,payload):
+                result=super().complete(model,system,payload)
+                if len(self.calls)==2:
+                    result["open_questions"]=["Define input format","Define acceptance [Q1]",
+                        "Define acceptance [Q1/Q2]","Define acceptance [Q1/Q99]",
+                        "Define another concern [Q1]"]
+                return result
+        report=review(Repeat(),"fixture",["a","b","c"],"manager")
+        self.assertEqual([q["question"] for q in report["question_ledger"]],
+                         ["Define acceptance","Define input format",
+                          "Define acceptance [Q1/Q99]","Define another concern [Q1]"])
+        self.assertEqual(report["final_audit"]["questions_audited"],4)
+
     def test_question_persists_and_blocks_pass(self):
         result = review(FakeClient(), "fixture", ["a","b","c"], "manager")
         self.assertEqual(len(result["question_ledger"]), 1)
