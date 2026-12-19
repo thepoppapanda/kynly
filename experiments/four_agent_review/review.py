@@ -188,6 +188,16 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
             prefixed = re.fullmatch(r"(Q[0-9]+):\s*(.*)", item, flags=re.DOTALL)
             if prefixed and any(e["id"] == prefixed[1] and e["question"] == prefixed[2] for e in ledger):
                 continue
+            # A coordinator may append a group of existing IDs to an exact
+            # restatement. Drop it only if all IDs are known and a cited
+            # question matches literally. Preserve all changed wording.
+            suffixed = re.fullmatch(r"(.*?)\s+\[(Q[0-9]+(?:/Q[0-9]+)*)\]", item, flags=re.DOTALL)
+            if suffixed:
+                ids = set(suffixed[2].split("/"))
+                if ids <= {e["id"] for e in ledger} and any(
+                    e["id"] in ids and e["question"] == suffixed[1] for e in ledger
+                ):
+                    continue
             if not any(entry["question"] == item for entry in ledger):
                 ledger.append({"id": f"Q{len(ledger)+1}", "question": item, "source": source})
     for (role, criteria), model in zip(roles, models):
