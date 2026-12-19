@@ -190,3 +190,20 @@ python review.py --team profiles/local-review-specialized.json --input fixture.t
 Run managed inference only with exclusive LM Studio access and no models
 already loaded. The report is advisory; it proves neither difficulty tier
 nor compliance with any private benchmark. No production integration.
+
+## Full reviewer specialization (version 4)
+
+The profile `profiles/local-review-reviewers.json` adds technical-feasibility
+and environment-analysis for the implementation reviewer and acceptance-criteria,
+test-analysis and verification-integrity for the verification reviewer.
+All three reviewers now load their own approved role-specific skills, while
+the coordinator receives the common foundation only. The final audit still
+uses the specification reviewer. Versions 1–3 remain usable.
+A bare existing question ID is treated as a reference, not a new question;
+the raw response is preserved. Paraphrases are retained deliberately.
+
+Validate with `python -m unittest -v` and
+`python review.py --team profiles/local-review-reviewers.json --validate-team`.
+Compare the same independent fixture using the managed-model command above,
+with the new profile. The coordinator skills and broader independent
+evaluation fixtures remain future work. No production integration.
