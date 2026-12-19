@@ -207,3 +207,25 @@ Validate with `python -m unittest -v` and
 Compare the same independent fixture using the managed-model command above,
 with the new profile. The coordinator skills and broader independent
 evaluation fixtures remain future work. No production integration.
+
+## Complete skill profile (version 5)
+
+The profile `profiles/local-review-full.json` loads all 15 skills (five
+shared foundations, seven reviewer specializations, three coordinator
+specializations) plus the public-reference rubric. Coordinator skills
+cover reconciliation, revision, and issue lifecycle management. They are
+injected only during the three coordinator calls. Final audit remains
+read-only and human approval remains required. Exact repeats with a
+recognized bracketed ID suffix are deduplicated; altered wording and
+unknown references remain available for inspection. Prior profiles remain usable.
+
+For the next independent test, validate the profile and run
+`fixtures/authorized-revision.txt` instead of the ambiguous baseline.
+It includes an explicit author-approved CSV contract and one conflicting
+draft reference to JSON. A desirable outcome corrects the draft to CSV
+while preserving the full contract and prohibition against implementation.
+The audit should identify any unresolved issues honestly; a pass alone
+does not establish correctness. Review the actual revised text manually.
+The fixture is independently authored and does not use any private benchmark
+content. No execution of the task, production integration, or interactive
+author response cycle is included in this checkpoint.
