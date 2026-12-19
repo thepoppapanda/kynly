@@ -179,6 +179,10 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
     ledger = []
     def record(items, source):
         for item in items:
+            # Bare known IDs refer to existing questions; retain original responses
+            # in the call trace and do not create meaningless new ledger items.
+            if any(e["id"] == item for e in ledger):
+                continue
             # Accept only exact reiterated text under a known ID as a duplicate.
             # Preserve paraphrases and new concerns, not guessing semantic equivalence.
             prefixed = re.fullmatch(r"(Q[0-9]+):\s*(.*)", item, flags=re.DOTALL)
@@ -310,7 +314,7 @@ def main(argv=None):
             if "foundation" in team:
                 foundation, manifest = load_foundation(team["foundation"])
             if "specializations" in team:
-                specializations, specialized_manifest = load_specializations(team["specializations"])
+                specializations, specialized_manifest = load_specializations(team["specializations"], profile_version=team["version"])
         except (OSError, ValueError, TypeError) as exc:
             p.error(str(exc))
         args.reviewers = [r["model"] for r in team["reviewers"]]
