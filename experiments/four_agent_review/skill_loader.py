@@ -94,11 +94,20 @@ SPECIALIZATION_IDS = {
     "coordinator": (),
 }
 
-def load_specializations(config, root=ROOT):
-    if not isinstance(config, dict) or set(config) != set(SPECIALIZATION_IDS):
+REVIEWER_SPECIALIZATION_IDS = {
+    **SPECIALIZATION_IDS,
+    "implementation": ("technical-feasibility", "environment-analysis"),
+    "verification": ("acceptance-criteria", "test-analysis", "verification-integrity"),
+}
+
+def load_specializations(config, root=ROOT, *, profile_version=3):
+    approved_roles = {3: SPECIALIZATION_IDS, 4: REVIEWER_SPECIALIZATION_IDS}.get(profile_version)
+    if approved_roles is None:
+        raise ValueError("Unknown specialization profile version")
+    if not isinstance(config, dict) or set(config) != set(approved_roles):
         raise ValueError("Invalid specialization role mapping")
     texts, manifest = {}, []
-    for role, approved in SPECIALIZATION_IDS.items():
+    for role, approved in approved_roles.items():
         if not isinstance(config[role], list):
             raise ValueError("Expected specialization skill list")
         refs = [reference(r) for r in config[role]]
