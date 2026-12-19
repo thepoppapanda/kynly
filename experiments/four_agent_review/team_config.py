@@ -16,12 +16,12 @@ def load_team(path):
     if len(raw) > 32768:
         raise ValueError("Team profile exceeds 32 KiB")
     data = json.loads(raw.decode("utf-8-sig"))
-    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] not in (1,2,3):
+    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] not in (1,2,3,4):
         raise ValueError("Unsupported team profile version")
     expected = {"version","name","reviewers","coordinator","inference"}
     if data["version"] >= 2:
         expected.add("foundation")
-    if data["version"] == 3:
+    if data["version"] >= 3:
         expected.add("specializations")
     if set(data) != expected:
         raise ValueError("Unexpected team profile fields")
@@ -54,7 +54,7 @@ def load_team(path):
         if not isinstance(f,dict) or set(f)!={"skills","rubric"} or not isinstance(f["skills"],list):
             raise ValueError("Invalid foundation")
         result["foundation"] = {"skills":[reference(r) for r in f["skills"]],"rubric":reference(f["rubric"])}
-    if data["version"] == 3:
+    if data["version"] >= 3:
         roles = data["specializations"]
         if not isinstance(roles, dict) or set(roles) != set(SPECIALIZATION_IDS) or any(not isinstance(v, list) for v in roles.values()):
             raise ValueError("Invalid specializations")
