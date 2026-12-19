@@ -100,8 +100,14 @@ REVIEWER_SPECIALIZATION_IDS = {
     "verification": ("acceptance-criteria", "test-analysis", "verification-integrity"),
 }
 
+FULL_SPECIALIZATION_IDS = {
+    **REVIEWER_SPECIALIZATION_IDS,
+    "coordinator": ("feedback-reconciliation", "revision-management", "issue-lifecycle-management"),
+}
+
 def load_specializations(config, root=ROOT, *, profile_version=3):
-    approved_roles = {3: SPECIALIZATION_IDS, 4: REVIEWER_SPECIALIZATION_IDS}.get(profile_version)
+    approved_roles = {3: SPECIALIZATION_IDS, 4: REVIEWER_SPECIALIZATION_IDS,
+                      5: FULL_SPECIALIZATION_IDS}.get(profile_version)
     if approved_roles is None:
         raise ValueError("Unknown specialization profile version")
     if not isinstance(config, dict) or set(config) != set(approved_roles):
