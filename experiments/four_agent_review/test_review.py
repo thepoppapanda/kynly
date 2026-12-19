@@ -44,6 +44,20 @@ class ReviewTests(unittest.TestCase):
                          ["Q1: Define acceptance","Q1: Define input format"])
         self.assertEqual(report["final_audit"]["questions_audited"],2)
 
+    def test_known_bare_id_is_reference_not_new_question(self):
+        class Repeat(FakeClient):
+            def complete(self,model,system,payload):
+                result=super().complete(model,system,payload)
+                if len(self.calls)==3:
+                    result["open_questions"]=["Q1","Q99","Define input format"]
+                return result
+        report=review(Repeat(),"fixture",["a","b","c"],"manager")
+        self.assertEqual([q["question"] for q in report["question_ledger"]],
+                         ["Define acceptance","Q99","Define input format"])
+        self.assertEqual(report["stages"][1]["reviewer_questions"],
+                         ["Q1","Q99","Define input format"])
+        self.assertEqual(report["final_audit"]["questions_audited"],3)
+
     def test_question_persists_and_blocks_pass(self):
         result = review(FakeClient(), "fixture", ["a","b","c"], "manager")
         self.assertEqual(len(result["question_ledger"]), 1)
