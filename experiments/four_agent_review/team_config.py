@@ -16,7 +16,7 @@ def load_team(path):
     if len(raw) > 32768:
         raise ValueError("Team profile exceeds 32 KiB")
     data = json.loads(raw.decode("utf-8-sig"))
-    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] not in (1,2,3,4):
+    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] not in (1,2,3,4,5):
         raise ValueError("Unsupported team profile version")
     expected = {"version","name","reviewers","coordinator","inference"}
     if data["version"] >= 2:
