@@ -73,6 +73,26 @@ class ReviewTests(unittest.TestCase):
                           "Define acceptance [Q1/Q99]","Define another concern [Q1]"])
         self.assertEqual(report["final_audit"]["questions_audited"],4)
 
+    def test_large_ledger_is_audited_in_batches(self):
+        class Batch(FakeClient):
+            def complete(self,model,system,payload):
+                if "Perform a read-only final audit" in system:
+                    self.calls.append((model,payload))
+                    self.assert_batch_size = len(payload["prior_questions"])
+                    assert self.assert_batch_size<=8
+                    return {"verdict":"pass","feedback":"Audit","open_questions":[],
+                            "resolutions":[{"id":q["id"],"status":"open","evidence":"Unanswered"}
+                                           for q in payload["prior_questions"]]}
+                return super().complete(model,system,payload)
+        initial=[{"id":f"Q{i}","question":f"Question {i}","source":"specification"} for i in range(1,32)]
+        report=review(Batch(),"fixture",["a","b","c"],"manager",initial_ledger=initial)
+        self.assertEqual(report["final_audit"]["questions_total"],32)
+        self.assertEqual(report["final_audit"]["questions_audited"],32)
+        self.assertEqual(report["final_audit"]["audit_batches"],4)
+        self.assertEqual(report["final_audit"]["verdict"],"revise")
+        self.assertEqual(report["final_audit"]["audit_warnings"],[])
+        self.assertEqual(len(report["call_trace"]),10)
+
     def test_question_persists_and_blocks_pass(self):
         result = review(FakeClient(), "fixture", ["a","b","c"], "manager")
         self.assertEqual(len(result["question_ledger"]), 1)
