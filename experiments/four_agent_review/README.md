@@ -263,3 +263,33 @@ input limit. For a larger or conflicting scope change, prepare a new
 human-reviewed input. Repeated cycles are manual, not autonomous.
 A revise verdict with no open questions is flagged for inspection, not
 automatically converted to pass. Output is always advisory.
+
+## Grouped clarifications and bounded final audit
+
+For a completed independent practice report, the optional grouped form uses
+one local coordinator inference with exclusive LM Studio access to propose
+a partition of open questions into decisions:
+
+```powershell
+$answers = "$PWD/reports/grouped-$(Get-Date -Format yyyyMMdd-HHmmss).json"
+python clarify.py --report $prior --output $answers --grouped-team profiles/local-review-full.json --independent-content
+notepad $answers
+```
+
+Each group displays its proposed question and all original member IDs and text.
+Inspect the members before answering; one answer can address several questions.
+If a group combines unrelated decisions, leave it blank or use the original
+ungrouped command instead. Grouping is not a resolution: all original questions
+remain in the ledger, and partition coverage is validated (no missing,
+duplicate or unknown IDs). The generated grouped form remains bound to
+the source report. The normal resume command accepts either form version.
+A model's proposed grouping may be imperfect and requires human inspection.
+An invalid partition fails without creating a form; ungrouped mode remains
+available.
+
+Final auditing uses batches of at most eight ledger IDs, retaining the
+existing exact-quote validation and marking omitted IDs open. It may require
+more inference calls but the managed client reuses the loaded audit model.
+A new independent practice fixture, `fixtures/ambiguous-log-summary.txt`,
+exercises a different task with three deliberately unresolved decisions.
+Local reports are excluded from Git in this directory.
