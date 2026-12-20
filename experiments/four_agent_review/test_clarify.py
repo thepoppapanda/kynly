@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
-from clarify import prepare_report, resume_input, main as form_main
+from clarify import prepare_report, resume_input, grouped_form, main as form_main
 from review import main
 from test_review import FakeClient
 
@@ -59,6 +59,39 @@ class ClarificationTests(unittest.TestCase):
             self.write(self.answers,form)
             with self.assertRaises(ValueError):
                 resume_input(self.report,self.answers)
+
+    def test_grouped_answers_preserve_all_member_questions_and_compact_prompt(self):
+        form=grouped_form(self.form(),[
+            {"question":"Describe acceptance and format","ids":["Q1","Q2"]},
+            {"question":"Describe errors","ids":["Q3"]}])
+        form["groups"][0]["answer"]="Use JSON and require an explicit result."
+        self.write(self.answers,form)
+        prompt,ledger,meta=resume_input(self.report,self.answers)
+        self.assertEqual(len(ledger),3)
+        self.assertEqual(len(meta["author_answers"]),1)
+        self.assertEqual([m["id"] for m in meta["author_answers"][0]["members"]],["Q1","Q2"])
+        self.assertEqual(prompt.count("Use JSON and require an explicit result."),1)
+
+    def test_group_partition_rejects_missing_duplicate_unknown_and_tampered(self):
+        for ids in (["Q1","Q2"],["Q1","Q2","Q2","Q3"],["Q1","Q2","Q99"]):
+            with self.assertRaises(ValueError):
+                grouped_form(self.form(),[{"question":"Test group","ids":ids}])
+        form=grouped_form(self.form(),[{"question":"Test group","ids":["Q1","Q2","Q3"]}])
+        form["groups"][0]["members"][0]["question"]="Changed"
+        form["groups"][0]["answer"]="answer"
+        self.write(self.answers,form)
+        with self.assertRaises(ValueError):
+            resume_input(self.report,self.answers)
+
+    def test_grouped_cli_requires_authorization_and_preserves_groups(self):
+        args=["--report",str(self.report),"--output",str(self.answers),
+              "--grouped-team","profiles/local-review-full.json"]
+        with patch("clarify.propose_groups") as propose:
+            self.assertEqual(form_main(args),1)
+            propose.assert_not_called()
+            propose.return_value=grouped_form(self.form(),[{"question":"Test group","ids":["Q1","Q2","Q3"]}])
+            self.assertEqual(form_main(args+["--independent-content"]),0)
+            self.assertEqual(json.loads(self.answers.read_text())["version"],2)
 
     def test_changed_report_invalidates_form(self):
         form=self.form()
