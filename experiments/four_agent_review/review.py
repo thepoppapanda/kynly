@@ -49,7 +49,12 @@ def response_schema(system, payload):
         return {"type":"object", "properties":properties, "required":list(properties),
                 "additionalProperties":False}
     questions = {"type":"array", "maxItems":8, "items":string(500)}
-    if "current" in payload:
+    if "clarification_questions" in payload:
+        name = "question_groups"
+        schema = obj({"groups":{"type":"array","minItems":1,"maxItems":64,
+                     "items":obj({"question":string(500),"ids":{"type":"array",
+                                "minItems":1,"maxItems":64,"items":string(10)}})}})
+    elif "current" in payload:
         name = "coordinator"
         schema = obj({"prompt":string(MAX_INPUT), "rationale":string(4000), "open_questions":questions})
     else:
@@ -138,7 +143,7 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
         system += (" open_questions must be a JSON array of at most 8 nonempty strings,"
                    " each at most 500 characters. Use [] when none. Never omit that key."
                    " Refer to existing question IDs in feedback or rationale, not open_questions."
-                   " Add only genuinely new unresolved questions; preserve different material concerns."
+                   " Add only genuinely new unresolved questions; preserve different material concerns. If a question refines a prior issue, cite its ID and explain the refinement in feedback or rationale rather than re-asking it. Do not ask optional preferences unless they materially block correctness."
                    " Do not assume an existing question was answered.")
         for attempt in (1, 2):
             entry = {"stage": stage, "model": model, "attempt": attempt}
@@ -230,21 +235,38 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
                        "rationale": rationale, "reviewer_questions": reviewer_questions,
                        "coordinator_questions": coordinator_questions})
         current = next_prompt
-    final = call("final_audit", models[0], role_context("specification") +
+    # Keep audit responses small enough for the configured output budget.
+    # Every batch repeats the original/current prompt but requests only its IDs.
+    audit_system = role_context("specification") + (
         ' Perform a read-only final audit against original intent. Do not rewrite. '
-        ' Check every prior question ID, mark open unless explicitly answered without '
-        ' contradicting the original, and quote exact text for claimed resolutions. '
+        ' Check every supplied question ID, including unanswered IDs not in author clarifications. '
+        ' Return a resolution for every supplied ID exactly once, and no other IDs. '
+        ' Mark open unless explicitly and completely answered without contradicting the original. '
+        ' Quote exact text for claimed resolutions; vague or partial answers do not resolve a question. '
         ' Identify removed original requirements, invented mandatory constraints, contradictions or subjective criteria. '
         ' Return {"verdict":"pass|revise","feedback":"findings","open_questions":[],'
-        '"resolutions":[{"id":"Q1","status":"open|resolved","evidence":"exact quote or reason"}]}.',
-        {"original": prompt, "prompt": current, "prior_questions": ledger})
-    final_verdict = text_field(final, "verdict", 8)
-    if final_verdict not in ("pass", "revise"):
-        raise ValueError("Invalid final verdict")
-    final_questions = questions(final, "open_questions")
-    resolutions = final.get("resolutions")
-    if not isinstance(resolutions, list):
-        raise ValueError("Invalid final audit resolutions")
+        '"resolutions":[{"id":"Q1","status":"open|resolved","evidence":"exact quote or reason"}]}.')
+    batches = [ledger[i:i+8] for i in range(0,len(ledger),8)] or [[]]
+    resolutions, final_questions, feedback_parts, batch_verdicts = [], [], [], []
+    for n, batch in enumerate(batches,1):
+        final = call("final_audit" if n==1 else f"final_audit_{n}", models[0], audit_system,
+                     {"original":prompt,"prompt":current,"prior_questions":batch})
+        verdict = text_field(final,"verdict",8)
+        if verdict not in ("pass","revise"):
+            raise ValueError("Invalid final verdict")
+        batch_verdicts.append(verdict)
+        feedback_parts.append(text_field(final,"feedback",4000))
+        for question in questions(final,"open_questions"):
+            if question not in final_questions:
+                final_questions.append(question)
+        items = final.get("resolutions")
+        if not isinstance(items,list):
+            raise ValueError("Invalid final audit resolutions")
+        allowed={q["id"] for q in batch}
+        if any(text_field(item,"id",10) not in allowed for item in items):
+            raise ValueError("Resolution outside audit batch")
+        resolutions.extend(items)
+    final_verdict = "revise" if "revise" in batch_verdicts else "pass"
     # Missing resolutions are an incomplete audit, not evidence of closure.
     # Derive the missing entries from the authoritative ledger.
     audit_warnings = []
@@ -293,7 +315,7 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
              "claimed_verdict": claimed_verdict, "evidence_warnings": evidence_warnings,
              "audit_warnings": audit_warnings, "omitted_question_ids": omitted,
              "questions_audited": len(seen), "questions_total": len(ledger),
-             "feedback": text_field(final, "feedback", 4000),
+             "feedback": "\n\n".join(feedback_parts), "audit_batches": len(batches),
              "open_questions": final_questions, "resolutions": resolutions}
     return {"status": "human_review_required", "original": prompt,
             "final_prompt": current, "stages": stages,
