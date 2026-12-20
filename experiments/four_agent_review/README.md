@@ -229,3 +229,37 @@ does not establish correctness. Review the actual revised text manually.
 The fixture is independently authored and does not use any private benchmark
 content. No execution of the task, production integration, or interactive
 author response cycle is included in this checkpoint.
+
+## Human clarification cycle
+
+For a completed advisory report with unresolved questions, generate a local
+JSON answer form (no network or model calls):
+
+```powershell
+$answers = "$env:TEMP/kynly-answers-$(Get-Date -Format yyyyMMdd-HHmmss).json"
+python clarify.py --report $output --output $answers
+notepad $answers
+```
+
+Edit only each answer string; leave unknown answers blank. Save before
+resuming. JSON syntax must remain valid. The form is bound to the exact
+source report bytes with SHA-256 (integrity reference, not authentication).
+Unresolved final-audit-only questions are assigned stable IDs too.
+
+```powershell
+$next = "$env:TEMP/kynly-resume-$(Get-Date -Format yyyyMMdd-HHmmss).json"
+python review.py --team profiles/local-review-full.json --resume-report $output --answers $answers --output $next --managed-models --independent-content
+```
+
+Resumption requires at least one nonempty answer and an unchanged source
+report. It starts a fresh review from the original plus explicitly provided
+author answers, not an unapproved model revision. All prior question IDs
+are retained and re-audited, even previously resolved ones. New findings
+can still appear; an answer is not automatic closure. The new report
+records the source report digest and author answers. Keep both reports.
+At most 64 prior ledger entries and 1000 characters per answer are allowed;
+the original plus clarifications remains subject to the 12000-character
+input limit. For a larger or conflicting scope change, prepare a new
+human-reviewed input. Repeated cycles are manual, not autonomous.
+A revise verdict with no open questions is flagged for inspection, not
+automatically converted to pass. Output is always advisory.
