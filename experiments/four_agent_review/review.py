@@ -11,6 +11,7 @@ import urllib.request
 from model_manager import ManagedClient
 from team_config import load_team
 from skill_loader import load_foundation, load_specializations
+from clarify import resume_input
 
 BASE = "http://127.0.0.1:1234/v1"
 ROLES = (
@@ -116,7 +117,7 @@ def questions(obj, key):
         raise ValueError("Invalid " + key)
     return [v.strip() for v in value]
 
-def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundation="", specializations=None):
+def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundation="", specializations=None, initial_ledger=None):
     if len(models) != 3 or not all(models) or not coordinator:
         raise ValueError("Exactly three reviewer model IDs and one coordinator ID are required")
     if not prompt.strip() or len(prompt) > MAX_INPUT:
@@ -176,7 +177,7 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
                 entry["elapsed_seconds"] = round(time.monotonic() - started, 3)
     current = prompt
     stages = []
-    ledger = []
+    ledger = copy.deepcopy(initial_ledger or [])
     def record(items, source):
         for item in items:
             # Bare known IDs refer to existing questions; retain original responses
@@ -285,7 +286,10 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
     has_open = bool(final_questions or any(item["status"] == "open" for item in resolutions))
     if has_open and final_verdict == "pass":
         final_verdict = "revise"
-    audit = {"model": models[0], "verdict": final_verdict,
+    verdict_note = ("Revision requested but no open questions remain; inspect the feedback "
+                    "for other defects and confirm manually."
+                    if final_verdict == "revise" and not has_open else "")
+    audit = {"verdict_note": verdict_note, "model": models[0], "verdict": final_verdict,
              "claimed_verdict": claimed_verdict, "evidence_warnings": evidence_warnings,
              "audit_warnings": audit_warnings, "omitted_question_ids": omitted,
              "questions_audited": len(seen), "questions_total": len(ledger),
@@ -302,6 +306,8 @@ def main(argv=None):
     p.add_argument("--list-models", action="store_true")
     p.add_argument("--input", type=Path)
     p.add_argument("--output", type=Path)
+    p.add_argument("--resume-report", type=Path, help="Previous completed advisory report")
+    p.add_argument("--answers", type=Path, help="Author-completed clarification form")
     p.add_argument("--reviewers", nargs=3, metavar="MODEL")
     p.add_argument("--coordinator")
     p.add_argument("--team", type=Path, help="Local versioned team profile; mutually exclusive with direct model flags.")
@@ -311,6 +317,9 @@ def main(argv=None):
     p.add_argument("--independent-content", action="store_true",
                    help="Confirm independently authored practice or otherwise authorized non-confidential content.")
     args = p.parse_args(argv)
+    if args.resume_report or args.answers:
+        if not (args.resume_report and args.answers) or args.input or args.list_models or args.validate_team:
+            p.error("--resume-report and --answers must be used together instead of --input")
     team = None
     foundation = ""
     manifest = []
@@ -344,26 +353,33 @@ def main(argv=None):
     if args.list_models:
         print("\n".join(client.models()))
         return 0
-    if not all((args.input, args.output, args.reviewers, args.coordinator, args.independent_content)):
+    if not all((args.input or args.resume_report, args.output, args.reviewers, args.coordinator, args.independent_content)):
         p.error("Input, output, reviewers, coordinator and independent-content confirmation required.")
     if args.output.exists():
         p.error("Output already exists; use a new path.")
     trace = []
     prompt = None
     manager = None
+    prior_ledger = []
+    clarification = None
     try:
-        prompt = args.input.read_text(encoding="utf-8-sig")
+        if args.resume_report:
+            prompt, prior_ledger, clarification = resume_input(args.resume_report,args.answers)
+        else:
+            prompt = args.input.read_text(encoding="utf-8-sig")
         if args.managed_models:
             manager = ManagedClient(client, args.reviewers + [args.coordinator])
             with manager:
-                report = review(manager, prompt, args.reviewers, args.coordinator, trace=trace, roles=roles, foundation=foundation, specializations=specializations)
+                report = review(manager, prompt, args.reviewers, args.coordinator, trace=trace, roles=roles, foundation=foundation, specializations=specializations, initial_ledger=prior_ledger)
             report["model_events"] = manager.events
         else:
             available = set(client.models())
             missing = set(args.reviewers + [args.coordinator]) - available
             if missing:
                 raise ValueError("Model IDs not returned by local server: " + ", ".join(sorted(missing)))
-            report = review(client, prompt, args.reviewers, args.coordinator, trace=trace, roles=roles, foundation=foundation, specializations=specializations)
+            report = review(client, prompt, args.reviewers, args.coordinator, trace=trace, roles=roles, foundation=foundation, specializations=specializations, initial_ledger=prior_ledger)
+        if clarification:
+            report["clarification"] = clarification
         if team:
             report["team_profile"] = team
         if manifest:
@@ -386,6 +402,7 @@ def main(argv=None):
                                "team_profile": team,
                                "foundation_manifest": manifest,
                                "specialization_manifest": specialized_manifest,
+                               "clarification": clarification,
                                "error": f"{type(exc).__name__}: {exc}",
                                "note": "Incomplete diagnostic report; not a validated review."},
                               f, indent=2, ensure_ascii=False)
