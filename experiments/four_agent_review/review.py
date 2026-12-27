@@ -22,6 +22,26 @@ ROLES = (
 )
 MAX_INPUT = 12000
 
+class ProgressTrace(list):
+    """Optional local, atomic stage metadata for a supervising queue worker."""
+    def __init__(self, path):
+        super().__init__()
+        self.path = path
+
+    def publish(self):
+        calls = [{key: entry[key] for key in ("stage","model","attempt","round","elapsed_seconds")
+                  if key in entry} for entry in self]
+        for call, entry in zip(calls, self):
+            call["status"] = ("error" if "error" in entry or "validation_error" in entry else
+                              "returned" if "elapsed_seconds" in entry else "running")
+        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+        tmp.write_text(json.dumps({"calls":calls},indent=2)+"\n",encoding="utf-8")
+        tmp.replace(self.path)
+
+    def append(self, entry):
+        super().append(entry)
+        self.publish()
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         raise ValueError("Redirects are disabled")
@@ -192,6 +212,8 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
                 raise
             finally:
                 entry["elapsed_seconds"] = round(time.monotonic() - started, 3)
+                if isinstance(trace, ProgressTrace):
+                    trace.publish()
     current = prompt if starting_prompt is None else starting_prompt
     stages = []
     ledger = copy.deepcopy(initial_ledger or [])
@@ -490,6 +512,7 @@ def main(argv=None):
     p.add_argument("--list-models", action="store_true")
     p.add_argument("--input", type=Path)
     p.add_argument("--output", type=Path)
+    p.add_argument("--progress-file", type=Path, help="Optional separate local stage metadata JSON; no prompt text")
     p.add_argument("--resume-report", type=Path, help="Previous completed advisory report")
     p.add_argument("--answers", type=Path, help="Author-completed clarification form")
     p.add_argument("--consensus-rounds",type=int,choices=(1,2,3),help="Opt in to bounded same-candidate independent votes, with up to 3 review rounds")
@@ -542,11 +565,14 @@ def main(argv=None):
         p.error("Input, output, reviewers, coordinator and independent-content confirmation required.")
     if args.output.exists():
         p.error("Output already exists; use a new path.")
+    if args.progress_file and (args.progress_file.exists() or
+                               args.progress_file.resolve() == args.output.resolve()):
+        p.error("Progress file must be a new path separate from output.")
     if args.consensus_rounds and len(set([*args.reviewers,args.coordinator]))!=4:
         p.error("--consensus-rounds requires four distinct model IDs")
     runner = review_until_consensus if args.consensus_rounds else review
     runner_options = {"max_rounds":args.consensus_rounds} if args.consensus_rounds else {}
-    trace = []
+    trace = ProgressTrace(args.progress_file) if args.progress_file else []
     prompt = None
     manager = None
     prior_ledger = []
