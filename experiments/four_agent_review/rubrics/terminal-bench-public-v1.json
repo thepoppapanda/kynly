@@ -1,0 +1,15 @@
+{
+  "id": "terminal-bench-public-v1",
+  "version": "1.0.0",
+  "status": "public-reference-only",
+  "source": "https://github.com/harbor-framework/terminal-bench/blob/main/docs/task-guidelines.md",
+  "scope": "Independent practice or explicitly authorized non-confidential work. This is a Kynly interpretation of public guidance, not a Frontier Terminal Bench 3.0 project rubric, private criteria, or certification.",
+  "criteria": [
+    {"id": "verifiable", "description": "A reliable programmatic check can distinguish correct from incorrect outcomes."},
+    {"id": "specified", "description": "The task description communicates the conditions its verifier will assess."},
+    {"id": "solvable", "description": "A feasible solution exists within the stated environment and constraints; actual evidence may require artifacts or execution."},
+    {"id": "meaningful-difficulty", "description": "Difficulty comes from substantive technical work, not ambiguity, arbitrary traps or inaccessible prerequisites."},
+    {"id": "realistic", "description": "The challenge represents useful real-world technical work."},
+    {"id": "outcome-based", "description": "Verification measures required end results, allowing alternate valid approaches."}
+  ]
+}

@@ -1,0 +1,19 @@
+Independent practice prompt for review only. Review the following task specification,
+not its implementation. Do not write code, execute commands, or claim tests ran.
+
+Task specification: Design a Python 3 command-line utility using only the standard
+library. It accepts exactly one positional argument: a UTF-8 text file path. Each
+nonblank line contains a service name, one tab, and a three-digit ASCII HTTP status
+code from 100 through 599. Service names are nonempty, case-sensitive, and contain
+only ASCII letters, digits, underscores, or hyphens. A request is failed if its
+status is 400 through 599 inclusive. Count failed requests per service; omit
+services with no failed requests. Print a JSON object mapping service names to
+integer counts to stdout, sorted by key, with a trailing newline. For an empty
+file or no failures, print an empty JSON object. Success exits 0. Reject an
+unreadable file, invalid UTF-8, wrong number of arguments, or invalid nonblank line:
+exit 2, write a descriptive diagnostic to stderr, and emit no stdout. Whitespace-only
+lines are ignored. No network access or input-file modification is allowed.
+Automated tests must cover multiple services, repeated failures, successful
+requests, empty input, invalid records, and unreadable input. The specific
+test framework and implementation design are left to the implementer.
+No performance limit or additional output is required.

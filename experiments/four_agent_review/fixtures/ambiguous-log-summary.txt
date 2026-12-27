@@ -1,0 +1,8 @@
+Independent practice prompt review only. Design a specification for a Python
+command-line tool that summarizes failed service requests from a local application
+log. It must be reproducible, report counts by service, reject unreadable input,
+and include automated tests. The log record format, failure definition and
+desired report format are author decisions that have not yet been supplied.
+Other implementation choices are left to the implementer unless a concrete
+correctness or feasibility issue makes clarification necessary.
+Review clarity and acceptance criteria; do not implement the utility or run commands.

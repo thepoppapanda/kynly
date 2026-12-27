@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="kynly-workspace-token" content="__WORKSPACE_TOKEN__">
+  <title>Kynly — Prompt Review</title>
+  <link rel="stylesheet" href="/workspace.css">
+  <script src="/workspace.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="mark" aria-hidden="true">K</span><span>Kynly<span class="brand-sub">Prompt Review</span></span></div>
+    <span class="local">Local workspace</span>
+    <span id="connection" role="status">Connecting…</span>
+  </header>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="sidebar-head"><h2>Reviews</h2><button id="new" class="primary" type="button">+ New</button></div>
+      <div id="jobs" class="jobs" aria-label="Recent review jobs"></div>
+      <p class="side-note">Execution requires the separate, explicitly enabled queue worker.</p>
+    </aside>
+    <main>
+      <div id="notice" role="status" aria-live="polite" hidden></div>
+      <section id="compose" class="compose" hidden>
+        <div class="heading"><div><h1>New prompt review</h1><p>Submit an independently authored specification to the four-agent team.</p></div><span class="tag">Local models</span></div>
+        <form id="submission" class="panel">
+          <div class="field-head"><label for="prompt">Prompt or specification</label><span id="count">0 / 12,000</span></div>
+          <textarea id="prompt" maxlength="12000" rows="14" required placeholder="Paste the specification you want the team to review…"></textarea>
+          <label class="confirm"><input id="authorized" type="checkbox" required><span>I confirm this is independently authored or explicitly authorized, non-confidential material.</span></label>
+          <div class="actions"><button class="primary" id="submit" type="submit">Queue review</button><span>One review round · 15-minute timeout</span></div>
+        </form>
+        <section class="panel team"><h2>Review team</h2>
+          <div class="team-grid">
+            <div><span class="role-dot spec"></span><strong>Specification</strong><span>Gemma 3 · 27B</span></div>
+            <div><span class="role-dot impl"></span><strong>Implementation</strong><span>DeepSeek Coder · 33B</span></div>
+            <div><span class="role-dot verify"></span><strong>Verification</strong><span>DeepSeek R1 Distill · 32B</span></div>
+            <div><span class="role-dot coord"></span><strong>Coordinator</strong><span>Qwen3 · 14B</span></div>
+          </div>
+        </section>
+      </section>
+      <section id="detail" hidden>
+        <div class="heading"><div><h1 id="review-title">Review</h1><p id="review-id"></p></div><div class="heading-actions"><button id="revise" type="button" class="secondary">Edit original</button><button id="cancel" class="secondary danger" type="button" hidden>Cancel queued review</button></div></div>
+        <div class="metrics">
+          <div class="metric"><span>Queue status</span><strong id="queue-status">—</strong></div>
+          <div class="metric"><span>Review outcome</span><strong id="review-status">—</strong></div>
+          <div class="metric"><span>Returned calls</span><strong id="call-count">—</strong></div>
+          <div class="metric"><span>Model cleanup</span><strong id="cleanup">—</strong></div>
+        </div>
+        <div class="detail-grid">
+          <section class="panel"><div class="section-head"><h2>Agent activity</h2><span id="duration"></span></div><ol id="timeline" class="timeline"></ol></section>
+          <section class="panel"><div class="section-head"><h2>Open decisions</h2><span id="decision-count"></span></div><div id="questions" class="questions"></div><p id="question-note" class="muted"></p></section>
+        </div>
+        <section class="panel comparison"><div class="section-head"><h2>Prompt comparison</h2><button id="copy" type="button" class="secondary" disabled>Copy candidate</button></div>
+          <div class="comparison-grid"><div><h3>Original</h3><pre id="original"></pre></div><div><h3>Final candidate</h3><pre id="candidate"></pre></div></div>
+          <p class="muted">Candidate text is advisory. Editing the original starts a new review, not a continuation of this ledger.</p>
+        </section>
+        <section class="panel"><h2>Audit and consensus</h2><p id="audit-summary"></p><div id="votes" class="votes"></div><p id="audit-feedback" class="audit-feedback"></p><ul id="warnings" class="warnings"></ul><details><summary>Stored report location</summary><p id="report-path" class="path"></p></details></section>
+      </section>
+      <section id="empty" hidden><h1>No reviews yet</h1><p>Queue your first specification to begin tracking its review.</p><button id="empty-new" type="button" class="primary">New review</button></section>
+    </main>
+  </div>
+</body>
+</html>

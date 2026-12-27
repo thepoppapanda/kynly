@@ -1,0 +1,1 @@
+Independent practice challenge: design a command-line Python utility that reads a CSV of inventory adjustments and emits the total quantity per SKU. It must reject malformed input and have automated tests. The task author wants feedback about clarity, constraints, and reproducible acceptance criteria; do not implement the utility.

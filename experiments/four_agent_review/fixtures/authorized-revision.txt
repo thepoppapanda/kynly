@@ -1,0 +1,20 @@
+Independent practice challenge for prompt review only. Design a task specification
+for a Python 3 command-line utility that summarizes integer inventory adjustments.
+
+The author-approved contract below is authoritative; the draft wording underneath
+contains a known error. Correct the draft to agree with the author-approved contract.
+Do not implement the utility or run commands. Preserve the contract and this prohibition.
+
+Author-approved contract: The program accepts one CSV file path as its only positional
+argument. UTF-8 input has a required header sku,delta and comma-separated rows.
+SKU is a nonempty case-sensitive string; delta is a signed base-10 integer.
+Repeated SKU rows are summed. Include zero totals; an empty data section produces
+only the output header. Output UTF-8 CSV to stdout with header sku,total and rows
+sorted lexicographically by SKU. Reject an unreadable file, invalid UTF-8, incorrect
+header, wrong field count, empty SKU or invalid integer with exit code 2, a diagnostic
+on stderr and no stdout. Successful execution exits 0. Use only the Python standard
+library. Automated tests must cover normal aggregation, zero totals, empty data,
+case-sensitive keys and malformed input. The test framework is left to the implementer.
+
+Draft wording: Read the inventory CSV and print the total per SKU as JSON.
+Follow all other details in the author-approved contract.
