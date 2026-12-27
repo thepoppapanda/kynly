@@ -346,4 +346,9 @@ The report records the final independent votes and round summaries in
 `consensus` and `review_cycle`; the final audit is reported separately.
 Review both. The bundled ready-log fixture is independently authored:
 expect no material ambiguity, but inspect any contrary findings manually.
-No production queue integration is included.
+## Local queue pilot
+
+See [the local prompt review queue guide](../../docs/prompt-review-queue.md)
+for explicit local submission, queued host execution, stage progress,
+advisory receipts and conservative recovery. This does not enable remote
+or autonomous execution, and checkpoint replay is not yet implemented.
