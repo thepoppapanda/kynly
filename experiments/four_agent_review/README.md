@@ -293,3 +293,36 @@ more inference calls but the managed client reuses the loaded audit model.
 A new independent practice fixture, `fixtures/ambiguous-log-summary.txt`,
 exercises a different task with three deliberately unresolved decisions.
 Local reports are excluded from Git in this directory.
+
+## Bounded same-candidate consensus (optional)
+
+Use `--consensus-rounds 1` to request three separate read-only final votes
+after the existing revision and audit workflow. Each receives the exact same
+original and final candidate, without seeing other votes. The candidate is
+fingerprinted with SHA-256 and each vote names its role, model and digest.
+Four distinct model IDs are required. Unanimity alone is not sufficient:
+the final audit must also pass without unresolved questions or integrity
+warnings. The result always requires human review and does not certify
+benchmark compliance or execute the task.
+
+```powershell
+$output = "$PWD/reports/consensus-$(Get-Date -Format yyyyMMdd-HHmmss).json"
+python review.py --team profiles/local-review-full.json --input fixtures/ready-log-summary.txt --output $output --managed-models --independent-content --consensus-rounds 1
+```
+
+Use `--consensus-rounds 2` or `3` to allow more bounded revision rounds
+only when no author decisions or audit integrity errors remain. Later rounds
+preserve the original, start from the preceding candidate, retain the question
+ledger, and pass remaining material audit/vote feedback to the first coordinator.
+The cycle stops on audited unanimity, clarification, audit integrity warnings,
+round limit, a repeated candidate after a retry, or the feedback budget.
+A stop for missing/invalid audit evidence requires manual inspection rather
+than automatic approval. A new question discovered during the final vote
+is included in the next clarification form, even if the prior audit passed.
+Prior CLI behavior is unchanged when the flag is omitted.
+
+The report records the final independent votes and round summaries in
+`consensus` and `review_cycle`; the final audit is reported separately.
+Review both. The bundled ready-log fixture is independently authored:
+expect no material ambiguity, but inspect any contrary findings manually.
+No production queue integration is included.
