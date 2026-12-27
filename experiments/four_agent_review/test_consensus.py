@@ -101,6 +101,25 @@ class ConsensusTests(unittest.TestCase):
         self.assertEqual(result["review_cycle"]["stop_reason"],"audit_integrity_review_required")
         self.assertFalse(result["consensus"]["ready_for_human_review"])
 
+    def test_recovered_resolution_does_not_erase_initial_revise(self):
+        class Recover(Sim):
+            def complete(self,model,system,payload):
+                result=super().complete(model,system,payload)
+                if "Perform a read-only final audit" in system:
+                    if "targeted completion" in system:
+                        result["resolutions"]=[{"id":"Q1","status":"resolved",
+                            "evidence":"Explicit requirement","evidence_lines":[1]}]
+                    else:
+                        result.update(verdict="revise",feedback="Other defect",resolutions=[])
+                return result
+        result=self.run_review(Recover(),max_rounds=1,
+            initial_ledger=[{"id":"Q1","question":"Define format","source":"specification"}])
+        self.assertEqual(result["final_audit"]["questions_audited"],1)
+        self.assertEqual(result["final_audit"]["omitted_question_ids"],[])
+        self.assertEqual(result["final_audit"]["verdict"],"revise")
+        self.assertTrue(result["consensus"]["unanimous"])
+        self.assertFalse(result["consensus"]["ready_for_human_review"])
+
     def test_source_line_evidence_reaches_independent_votes(self):
         class Lines(Sim):
             def complete(self,model,system,payload):
