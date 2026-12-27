@@ -4,7 +4,7 @@ An isolated, manually invoked Python pilot for independently authored practice p
 
 ## Workflow
 
-One specification reviewer -> coordinator revision -> implementation reviewer -> coordinator revision -> verification reviewer -> coordinator revision -> human review. Seven sequential calls (including a final read-only specification audit), with at most one extra call for invalid JSON or an invalid open_questions field; no tool access or automated submissions. Every stage is included in the JSON report; each model call is recorded with stage and elapsed time. A failed run saves an incomplete diagnostic report containing captured responses when a call was attempted. The final prompt receives a read-only model audit. Prior questions are carried forward in an immutable ledger. Every question remains represented in the report; omitted questions are automatically marked open/not audited; claimed resolutions require an exact quote from the final prompt. If the quote is absent, the report is retained, the claimed status and quote are recorded, and the issue is reopened; the final verdict becomes revise. Structurally malformed responses still stop the run. One shared JSON/question-schema retry is allowed per run; repeated invalid responses stop the run and retain a diagnostic report. Human review is always required; a quote is not proof of semantic correctness. This is not a certification of any external benchmark.
+One specification reviewer -> coordinator revision -> implementation reviewer -> coordinator revision -> verification reviewer -> coordinator revision -> human review. Seven sequential calls (including a final read-only specification audit), with at most one extra call for invalid JSON or an invalid open_questions field; no tool access or automated submissions. Every stage is included in the JSON report; each model call is recorded with stage and elapsed time. A failed run saves an incomplete diagnostic report containing captured responses when a call was attempted. The final prompt receives a read-only model audit. Prior questions are carried forward in an immutable ledger. Every question remains represented in the report; omitted questions are automatically marked open/not audited; claimed resolutions require exact source evidence from the final prompt. If the evidence is invalid, the report is retained, the claimed status and quote are recorded, and the issue is reopened; the final verdict becomes revise. Structurally malformed responses still stop the run. One shared JSON/question-schema retry is allowed per run; repeated invalid responses stop the run and retain a diagnostic report. Human review is always required; a quote is not proof of semantic correctness. This is not a certification of any external benchmark.
 
 ## Windows smoke test
 
@@ -288,7 +288,15 @@ An invalid partition fails without creating a form; ungrouped mode remains
 available.
 
 Final auditing uses batches of at most eight ledger IDs, retaining the
-existing exact-quote validation and marking omitted IDs open. It may require
+exact-source validation and marking omitted IDs open. The auditor receives
+numbered candidate lines and returns a contiguous selection of 1–8 line
+numbers plus its reason for each resolved ID. Python extracts the actual
+verbatim text rather than trusting the model to transcribe it. Empty, invalid,
+noncontiguous, or overlong selections cannot close an issue. Open IDs use
+an empty selection. Older literal-quote responses remain subject to the same
+strict substring check. An exact excerpt establishes provenance, not semantic
+correctness; the audit and independent votes still need human inspection.
+It may require
 more inference calls but the managed client reuses the loaded audit model.
 A new independent practice fixture, `fixtures/ambiguous-log-summary.txt`,
 exercises a different task with three deliberately unresolved decisions.
