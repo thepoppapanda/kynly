@@ -1,0 +1,133 @@
+"""Offline orchestration tests; no model calls or benchmark execution."""
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from review import review_until_consensus, main
+from clarify import prepare_report
+
+class Sim:
+    def __init__(self, reject_first=False, question=False, audit_revise=False,
+                 audit_question=False, omit=False, never_change=False):
+        self.calls=[]
+        self.reject_first=reject_first
+        self.question=question
+        self.audit_revise=audit_revise
+        self.audit_question=audit_question
+        self.omit=omit
+        self.never_change=never_change
+        self.repair_count=0
+    def models(self):
+        return ["a","b","c","d"]
+    def complete(self,model,system,payload):
+        self.calls.append((model,system,payload))
+        if "independent read-only readiness review" in system:
+            reject=(self.reject_first and self.repair_count==0 and model=="b")
+            concerns=["Specify input format"] if self.question and model=="c" else []
+            return {"verdict":"revise" if reject else "pass",
+                    "feedback":"Correct an identified inconsistency" if reject else "No defect",
+                    "open_questions":concerns}
+        if "Perform a read-only final audit" in system:
+            return {"verdict":"revise" if self.audit_revise else "pass",
+                    "feedback":"Inspect audit","open_questions":["Author decision"] if self.audit_question else [],
+                    "resolutions":[] if self.omit else [
+                        {"id":q["id"],"status":"open","evidence":"Not answered"}
+                        for q in payload["prior_questions"]]}
+        if "current" in payload:
+            current=payload["current"]
+            if payload.get("prior_round_findings"):
+                self.repair_count+=1
+                if not self.never_change:
+                    current+=" corrected"
+            return {"prompt":current,"rationale":"Preserve scope","open_questions":[]}
+        return {"verdict":"pass","feedback":"No issue","open_questions":[]}
+
+class ConsensusTests(unittest.TestCase):
+    def run_review(self,client,**kwargs):
+        return review_until_consensus(client,"original",["a","b","c"],"d",**kwargs)
+
+    def test_all_three_vote_on_exact_same_candidate(self):
+        client=Sim()
+        result=self.run_review(client,max_rounds=3)
+        gate=result["consensus"]
+        self.assertTrue(gate["ready_for_human_review"])
+        self.assertEqual(result["status"],"human_review_required")
+        self.assertEqual(result["review_cycle"]["stop_reason"],"unanimous_and_audited")
+        self.assertEqual(result["review_cycle"]["rounds_completed"],1)
+        self.assertEqual(len(client.calls),10)
+        votes=client.calls[-3:]
+        self.assertEqual([v[0] for v in votes],["a","b","c"])
+        self.assertTrue(all(v[2]==votes[0][2] for v in votes))
+        self.assertEqual(gate["candidate_sha256"],hashlib.sha256(b"original").hexdigest())
+
+    def test_repair_feedback_preserves_original_and_revotes(self):
+        client=Sim(reject_first=True)
+        result=self.run_review(client,max_rounds=2)
+        self.assertEqual(result["review_cycle"]["rounds_completed"],2)
+        self.assertEqual(result["final_prompt"],"original corrected")
+        self.assertTrue(result["consensus"]["ready_for_human_review"])
+        repaired=[p for _,_,p in client.calls if p.get("prior_round_findings")]
+        self.assertEqual(len(repaired),1)
+        self.assertEqual(repaired[0]["original"],"original")
+        self.assertEqual(repaired[0]["prior_round_findings"][0]["role"],"implementation")
+        self.assertEqual(set(t["round"] for t in result["call_trace"]),{1,2})
+
+    def test_new_question_overrides_claimed_pass_and_stops(self):
+        client=Sim(question=True)
+        result=self.run_review(client,max_rounds=3)
+        self.assertEqual(result["review_cycle"]["stop_reason"],"author_clarification_required")
+        self.assertFalse(result["consensus"]["ready_for_human_review"])
+        self.assertEqual(result["consensus"]["votes"][-1]["claimed_verdict"],"pass")
+        self.assertEqual(result["consensus"]["votes"][-1]["verdict"],"revise")
+        self.assertEqual(len(client.calls),10)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"report.json"
+            path.write_text(json.dumps(result),encoding="utf-8")
+            _,_,form=prepare_report(path)
+            self.assertEqual(form["questions"][0]["question"],"Specify input format")
+
+    def test_audit_open_question_short_circuits_votes(self):
+        client=Sim(audit_question=True)
+        result=self.run_review(client,max_rounds=3)
+        self.assertEqual(result["review_cycle"]["stop_reason"],"author_clarification_required")
+        self.assertEqual(result["consensus"]["votes"],[])
+        self.assertEqual(len(client.calls),7)
+
+    def test_omitted_audit_stops_for_integrity_review(self):
+        result=self.run_review(Sim(omit=True),max_rounds=2,
+            initial_ledger=[{"id":"Q1","question":"Define format","source":"specification"}])
+        self.assertEqual(result["review_cycle"]["stop_reason"],"audit_integrity_review_required")
+        self.assertFalse(result["consensus"]["ready_for_human_review"])
+
+    def test_unanimous_votes_do_not_override_audit_revise(self):
+        result=self.run_review(Sim(audit_revise=True),max_rounds=1)
+        self.assertTrue(result["consensus"]["unanimous"])
+        self.assertFalse(result["consensus"]["ready_for_human_review"])
+        self.assertEqual(result["review_cycle"]["stop_reason"],"round_limit")
+
+    def test_repeated_candidate_stops_before_third_round(self):
+        result=self.run_review(Sim(audit_revise=True,never_change=True),max_rounds=3)
+        self.assertEqual(result["review_cycle"]["stop_reason"],"candidate_repeated")
+        self.assertEqual(result["review_cycle"]["rounds_completed"],2)
+
+    def test_refuses_non_distinct_model_ids_and_invalid_round_limit(self):
+        client=Sim()
+        for models,manager,limit in ((["a","a","c"],"d",1),(["a","b","c"],"a",1),(["a","b","c"],"d",4)):
+            with self.assertRaises(ValueError):
+                review_until_consensus(client,"original",models,manager,max_rounds=limit)
+        self.assertEqual(client.calls,[])
+
+    def test_cli_consensus_opt_in(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            inp=root/"fixture.txt";inp.write_text("original",encoding="utf-8")
+            out=root/"report.json"
+            with patch("review.LocalClient",return_value=Sim()):
+                self.assertEqual(main(["--input",str(inp),"--output",str(out),"--reviewers","a","b","c",
+                    "--coordinator","d","--independent-content","--consensus-rounds","1"]),0)
+            self.assertTrue(json.loads(out.read_text())["consensus"]["ready_for_human_review"])
+
+if __name__=="__main__":
+    unittest.main()
