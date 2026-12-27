@@ -304,6 +304,13 @@ round. Previously recorded findings and verdicts are retained; recovery does
 not override them. Any IDs still missing remain open and prevent approval.
 The report lists initially omitted IDs, attempted recovery IDs, recovery
 batch count, and remaining omissions separately.
+Structured audit responses are constrained to the IDs in the current
+batch. Runtime validation independently rejects foreign IDs and every
+claim for a duplicated ID within a batch, without abandoning other valid
+audit entries. The original response remains in the call trace, and
+`rejected_resolutions` identifies each rejected ID and stage. Missing IDs
+are eligible for bounded recovery; any rejection still blocks readiness
+and requires human inspection even if subsequent evidence is valid.
 A new independent practice fixture, `fixtures/ambiguous-log-summary.txt`,
 exercises a different task with three deliberately unresolved decisions.
 Local reports are excluded from Git in this directory.
