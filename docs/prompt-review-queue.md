@@ -94,3 +94,50 @@ The existing HTTP submission API and background host do not admit local
 review execution. Use the explicitly enabled CLI worker for this pilot.
 This integration is ready for offline tests; live Windows/LM Studio
 validation is still required.
+
+## Browser workspace
+
+The first queued Windows review completed successfully on December 27,
+2026: seven returned agent calls, an advisory clarification-required
+report, and LM Studio reporting no loaded models afterward. This validates
+the basic lifecycle, not live unanimous consensus or all failure paths.
+
+The separate browser workspace is available in this worktree. It lists
+and monitors local prompt-review jobs, submits authorized prompts,
+displays open questions, compares original and candidate text, displays
+audit findings, and cancels queued jobs (not running jobs).
+
+Start the workspace in one PowerShell window:
+
+```powershell
+cd D:\Projects\kynly-review-pilot
+$data = "D:\KynlyData\prompt-review-pilot"
+python scripts\review_workspace.py --data-dir $data
+```
+
+Enter `http://127.0.0.1:8790` directly in a browser on the same PC.
+The completed pilot report should be selectable from the review history.
+In a separate PowerShell window, if you want new jobs to execute, pause
+other model clients and verify LM Studio is empty, then run:
+
+```powershell
+cd D:\Projects\kynly-review-pilot
+python scripts\job_queue.py --data-dir "D:\KynlyData\prompt-review-pilot" work --watch --enable-local-review
+```
+
+The workspace does not start a worker automatically. Closing the browser
+does not cancel a job. Ctrl+C stops the workspace server; stopping a
+running worker is different and may require model recovery as described above.
+The existing loopback queue API is unchanged. The workspace binds only to
+127.0.0.1, checks the exact Host and POST Origin, uses a per-process request
+token, and has no CORS or external scripts. It is intended for trusted local
+users of the PC, not for LAN or public deployment.
+
+For a smoke test, open the historical completed review, inspect its
+questions, model timeline and cleanup result, then use New to queue a
+practice prompt. If no worker is running, it remains queued and can be
+cancelled in the workspace. The Edit original action starts a new review
+with the original text; it does not replay or resume prior question IDs.
+Final candidates can be copied, but the workspace cannot approve or submit
+them externally. The interactive browser flow still needs validation
+on the target workstation.
