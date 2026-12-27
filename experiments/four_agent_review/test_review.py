@@ -3,7 +3,7 @@ import unittest
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
-from review import review, LocalClient, main, ModelFormatError, response_schema
+from review import review, LocalClient, main, ModelFormatError, response_schema, ProgressTrace
 
 class FakeClient:
     def __init__(self, fail_at=None):
@@ -22,6 +22,17 @@ class FakeClient:
         return {"prompt": payload["current"] + " revised", "rationale": "Clarified", "open_questions": []}
 
 class ReviewTests(unittest.TestCase):
+    def test_progress_trace_contains_metadata_not_prompt_or_response(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/"progress.json"
+            trace=ProgressTrace(path)
+            review(FakeClient(),"private fixture",["a","b","c"],"manager",trace=trace)
+            data=json.loads(path.read_text())
+            self.assertEqual(len(data["calls"]),7)
+            self.assertEqual(data["calls"][0]["stage"],"specification")
+            self.assertTrue(all(c["status"]=="returned" for c in data["calls"]))
+            self.assertNotIn("private fixture",path.read_text())
+            self.assertNotIn("response",data["calls"][0])
     def test_sequential_handoff(self):
         client = FakeClient()
         result = review(client, "independent fixture", ["a", "b", "c"], "manager")
