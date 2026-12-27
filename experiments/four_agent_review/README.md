@@ -298,6 +298,12 @@ strict substring check. An exact excerpt establishes provenance, not semantic
 correctness; the audit and independent votes still need human inspection.
 It may require
 more inference calls but the managed client reuses the loaded audit model.
+When the first audit sweep omits IDs, a bounded recovery sweep requests only
+those missing IDs, at most two per call and four additional calls per review
+round. Previously recorded findings and verdicts are retained; recovery does
+not override them. Any IDs still missing remain open and prevent approval.
+The report lists initially omitted IDs, attempted recovery IDs, recovery
+batch count, and remaining omissions separately.
 A new independent practice fixture, `fixtures/ambiguous-log-summary.txt`,
 exercises a different task with three deliberately unresolved decisions.
 Local reports are excluded from Git in this directory.
