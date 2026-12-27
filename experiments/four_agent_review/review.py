@@ -149,6 +149,8 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
                    " Refer to existing question IDs in feedback or rationale, not open_questions."
                    " Add only genuinely new unresolved questions; preserve different material concerns. If a question refines a prior issue, cite its ID and explain the refinement in feedback or rationale rather than re-asking it. Do not ask optional preferences unless they materially block correctness."
                    " Do not assume an existing question was answered.")
+        system += (" Explicitly delegated implementation decisions or explicitly excluded requirements are not unresolved author decisions. "
+                   " Before asking, check the original and all author clarifications; do not introduce a requirement merely to resolve a question.")
         for attempt in (1, 2):
             entry = {"stage": stage, "model": model, "attempt": attempt}
             if round_number is not None:
@@ -263,8 +265,17 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
     numbered_lines = [{"line":i,"text":line} for i,line in enumerate(candidate_lines,1)]
     batches = [ledger[i:i+8] for i in range(0,len(ledger),8)] or [[]]
     resolutions, final_questions, feedback_parts, batch_verdicts = [], [], [], []
-    for n, batch in enumerate(batches,1):
-        final = call("final_audit" if n==1 else f"final_audit_{n}", models[0], audit_system,
+    attempted_ids = []
+    recovery_batches = 0
+    # One bounded recovery sweep over missing IDs only. Keep all earlier
+    # findings and verdicts; a recovery pass cannot erase a previous concern.
+    def audit_batch(stage, batch, recovery=False):
+        system = audit_system
+        if recovery:
+            system += (" This is a targeted completion of an incomplete audit. "
+                       " Return exactly one resolution for EACH of the listed IDs, even if open. "
+                       " Do not return any other IDs or repeat questions from other batches.")
+        final = call(stage, models[0], system,
                      {"original":prompt,"candidate_lines":numbered_lines,"prior_questions":batch})
         verdict = text_field(final,"verdict",8)
         if verdict not in ("pass","revise"):
@@ -278,9 +289,25 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
         if not isinstance(items,list):
             raise ValueError("Invalid final audit resolutions")
         allowed={q["id"] for q in batch}
-        if any(text_field(item,"id",10) not in allowed for item in items):
+        returned = [text_field(item,"id",10) for item in items]
+        if any(issue_id not in allowed for issue_id in returned):
             raise ValueError("Resolution outside audit batch")
+        if len(set(returned)) != len(returned):
+            raise ValueError("Repeated resolution in audit batch")
         resolutions.extend(items)
+        return set(returned)
+    missing = []
+    for n, batch in enumerate(batches,1):
+        returned = audit_batch("final_audit" if n==1 else f"final_audit_{n}",batch)
+        missing.extend(entry for entry in batch if entry["id"] not in returned)
+    # At most four additional calls, two omitted questions per call. Large
+    # omissions beyond that budget remain open for a human to inspect.
+    initially_omitted = [entry["id"] for entry in missing]
+    for start in range(0,min(len(missing),8),2):
+        recovery = missing[start:start+2]
+        recovery_batches += 1
+        attempted_ids.extend(entry["id"] for entry in recovery)
+        audit_batch(f"final_audit_recovery_{recovery_batches}",recovery,True)
     final_verdict = "revise" if "revise" in batch_verdicts else "pass"
     # Missing resolutions are an incomplete audit, not evidence of closure.
     # Derive the missing entries from the authoritative ledger.
@@ -350,7 +377,9 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
              "claimed_verdict": claimed_verdict, "evidence_warnings": evidence_warnings,
              "audit_warnings": audit_warnings, "omitted_question_ids": omitted,
              "questions_audited": len(seen), "questions_total": len(ledger),
-             "feedback": "\n\n".join(feedback_parts), "audit_batches": len(batches),
+             "feedback": "\n\n".join(feedback_parts), "audit_batches": len(batches)+recovery_batches,
+             "initially_omitted_question_ids": initially_omitted,
+             "audit_recovery_batches": recovery_batches, "audit_recovery_attempted_ids": attempted_ids,
              "open_questions": final_questions, "resolutions": resolutions}
     report = {"status": "human_review_required", "original": prompt,
             "final_prompt": current, "stages": stages,
