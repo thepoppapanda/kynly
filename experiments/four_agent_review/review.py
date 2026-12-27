@@ -66,7 +66,8 @@ def response_schema(system, payload):
             name = "final_audit"
             fields["resolutions"] = {"type":"array", "items":obj({
                 "id":string(10), "status":{"type":"string","enum":["open","resolved"]},
-                "evidence":string(1000)})}
+                "evidence":string(1000), "evidence_lines":{"type":"array","maxItems":8,
+                    "items":{"type":"integer","minimum":1}}})}
         schema = obj(fields)
     return {"type":"json_schema","json_schema":{"name":name,"strict":True,"schema":schema}}
 
@@ -248,15 +249,23 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
         ' Check every supplied question ID, including unanswered IDs not in author clarifications. '
         ' Return a resolution for every supplied ID exactly once, and no other IDs. '
         ' Mark open unless explicitly and completely answered without contradicting the original. '
-        ' Quote exact text for claimed resolutions; vague or partial answers do not resolve a question. '
+        ' For this audit, select numbered candidate lines instead of copying quotations (this replaces the skill instruction to copy quotes). '
+        ' For resolved IDs, select one contiguous range of 1 to 8 line numbers in evidence_lines, '
+        ' in ascending order, containing the explicit complete answer. Python will extract the verbatim evidence. '
+        ' In evidence, explain why those lines answer the actual question. For open IDs use [] and explain what is missing. '
+        ' A requirement already explicitly answered in the original may be resolved without editing the candidate. '
+        ' Do not confuse related but distinct requirements; vague or partial answers remain open. '
+        ' Keep feedback, verdict and per-ID status consistent: if any question remains open, return revise. '
         ' Identify removed original requirements, invented mandatory constraints, contradictions or subjective criteria. '
         ' Return {"verdict":"pass|revise","feedback":"findings","open_questions":[],'
-        '"resolutions":[{"id":"Q1","status":"open|resolved","evidence":"exact quote or reason"}]}.')
+        '"resolutions":[{"id":"Q1","status":"open|resolved","evidence":"reason","evidence_lines":[1,2]}]}.')
+    candidate_lines = current.splitlines(keepends=True)
+    numbered_lines = [{"line":i,"text":line} for i,line in enumerate(candidate_lines,1)]
     batches = [ledger[i:i+8] for i in range(0,len(ledger),8)] or [[]]
     resolutions, final_questions, feedback_parts, batch_verdicts = [], [], [], []
     for n, batch in enumerate(batches,1):
         final = call("final_audit" if n==1 else f"final_audit_{n}", models[0], audit_system,
-                     {"original":prompt,"prompt":current,"prior_questions":batch})
+                     {"original":prompt,"candidate_lines":numbered_lines,"prior_questions":batch})
         verdict = text_field(final,"verdict",8)
         if verdict not in ("pass","revise"):
             raise ValueError("Invalid final verdict")
@@ -286,6 +295,26 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
         evidence = text_field(item, "evidence", 1000)
         if issue_id not in expected or issue_id in seen or status not in ("open", "resolved"):
             raise ValueError("Invalid final audit resolution")
+        if "evidence_lines" in item:
+            indices = item["evidence_lines"]
+            valid = (isinstance(indices,list) and 1 <= len(indices) <= 8
+                     and all(type(i) is int and 1 <= i <= len(candidate_lines) for i in indices)
+                     and indices == list(range(indices[0],indices[-1]+1)))
+            excerpt = "".join(candidate_lines[i-1] for i in indices).strip() if valid else ""
+            if status == "resolved" and excerpt and len(excerpt) <= 1000:
+                item["resolution_reason"] = evidence
+                item["evidence"] = excerpt
+                item["evidence_validation"] = "exact_source_lines"
+            elif status == "open" and indices == []:
+                item["evidence_validation"] = "not_applicable"
+            else:
+                item["claimed_status"] = status
+                item["status"] = "open"
+                item["evidence_validation"] = "invalid_source_lines"
+                evidence_warnings.append(f"{issue_id}: invalid evidence line selection; left open")
+            seen.add(issue_id)
+            continue
+        # Older literal-quote responses still require an exact match.
         # A model may put quotation delimiters around an otherwise literal excerpt.
         # Allow one matching pair only; do not normalize wording or ellipses.
         unwrapped = (evidence[1:-1] if len(evidence) >= 3 and
