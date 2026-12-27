@@ -64,10 +64,14 @@ def response_schema(system, payload):
                   "feedback":string(4000), "open_questions":questions}
         if "Perform a read-only final audit" in system:
             name = "final_audit"
+            ids = [q["id"] for q in payload.get("prior_questions",[])]
+            id_schema = {"type":"string","enum":ids} if ids else string(10)
             fields["resolutions"] = {"type":"array", "items":obj({
-                "id":string(10), "status":{"type":"string","enum":["open","resolved"]},
+                "id":id_schema, "status":{"type":"string","enum":["open","resolved"]},
                 "evidence":string(1000), "evidence_lines":{"type":"array","maxItems":8,
                     "items":{"type":"integer","minimum":1}}})}
+            if "prior_questions" in payload:
+                fields["resolutions"]["maxItems"] = len(ids)
         schema = obj(fields)
     return {"type":"json_schema","json_schema":{"name":name,"strict":True,"schema":schema}}
 
@@ -259,18 +263,21 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
         ' Do not confuse related but distinct requirements; vague or partial answers remain open. '
         ' Keep feedback, verdict and per-ID status consistent: if any question remains open, return revise. '
         ' Identify removed original requirements, invented mandatory constraints, contradictions or subjective criteria. '
-        ' Return {"verdict":"pass|revise","feedback":"findings","open_questions":[],'
-        '"resolutions":[{"id":"Q1","status":"open|resolved","evidence":"reason","evidence_lines":[1,2]}]}.')
+        ' Return one JSON object with verdict, feedback, open_questions and resolutions. '
+        ' Every resolutions entry must contain id (exactly as listed in prior_questions), status, evidence and evidence_lines. '
+        ' Use an empty resolutions array only when there are no supplied IDs.')
     candidate_lines = current.splitlines(keepends=True)
     numbered_lines = [{"line":i,"text":line} for i,line in enumerate(candidate_lines,1)]
     batches = [ledger[i:i+8] for i in range(0,len(ledger),8)] or [[]]
     resolutions, final_questions, feedback_parts, batch_verdicts = [], [], [], []
     attempted_ids = []
     recovery_batches = 0
+    audit_warnings = []
+    rejected_resolutions = []
     # One bounded recovery sweep over missing IDs only. Keep all earlier
     # findings and verdicts; a recovery pass cannot erase a previous concern.
     def audit_batch(stage, batch, recovery=False):
-        system = audit_system
+        system = audit_system + " Allowed resolution IDs for this call: " + json.dumps([q["id"] for q in batch]) + "."
         if recovery:
             system += (" This is a targeted completion of an incomplete audit. "
                        " Return exactly one resolution for EACH of the listed IDs, even if open. "
@@ -290,12 +297,22 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
             raise ValueError("Invalid final audit resolutions")
         allowed={q["id"] for q in batch}
         returned = [text_field(item,"id",10) for item in items]
-        if any(issue_id not in allowed for issue_id in returned):
-            raise ValueError("Resolution outside audit batch")
-        if len(set(returned)) != len(returned):
-            raise ValueError("Repeated resolution in audit batch")
-        resolutions.extend(items)
-        return set(returned)
+        duplicate_ids = {issue_id for issue_id in returned if returned.count(issue_id)>1}
+        accepted = set()
+        for item, issue_id in zip(items, returned):
+            reason = ("outside_audit_batch" if issue_id not in allowed else
+                      "duplicate_resolution" if issue_id in duplicate_ids else None)
+            if reason:
+                # Never apply a foreign ID to the ledger or choose between
+                # competing duplicate claims. Retain the original response
+                # in the call trace and leave this batch's missing IDs open.
+                rejected_resolutions.append({"stage":stage,"id":issue_id,"reason":reason})
+                continue
+            resolutions.append(item)
+            accepted.add(issue_id)
+        if any(entry["stage"]==stage for entry in rejected_resolutions):
+            audit_warnings.append(f"{stage}: rejected out-of-batch or duplicate resolution IDs.")
+        return accepted
     missing = []
     for n, batch in enumerate(batches,1):
         returned = audit_batch("final_audit" if n==1 else f"final_audit_{n}",batch)
@@ -311,7 +328,6 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
     final_verdict = "revise" if "revise" in batch_verdicts else "pass"
     # Missing resolutions are an incomplete audit, not evidence of closure.
     # Derive the missing entries from the authoritative ledger.
-    audit_warnings = []
     expected = {entry["id"] for entry in ledger}
     seen = set()
     evidence_warnings = []
@@ -368,7 +384,7 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
     if omitted:
         audit_warnings.append(f"Final reviewer omitted {len(omitted)} of {len(ledger)} questions; left open.")
     has_open = bool(final_questions or any(item["status"] == "open" for item in resolutions))
-    if has_open and final_verdict == "pass":
+    if (has_open or audit_warnings or evidence_warnings) and final_verdict == "pass":
         final_verdict = "revise"
     verdict_note = ("Revision requested but no open questions remain; inspect the feedback "
                     "for other defects and confirm manually."
@@ -376,6 +392,7 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
     audit = {"verdict_note": verdict_note, "model": models[0], "verdict": final_verdict,
              "claimed_verdict": claimed_verdict, "evidence_warnings": evidence_warnings,
              "audit_warnings": audit_warnings, "omitted_question_ids": omitted,
+             "rejected_resolutions": rejected_resolutions,
              "questions_audited": len(seen), "questions_total": len(ledger),
              "feedback": "\n\n".join(feedback_parts), "audit_batches": len(batches)+recovery_batches,
              "initially_omitted_question_ids": initially_omitted,
@@ -389,7 +406,7 @@ def review(client, prompt, models, coordinator, trace=None, roles=ROLES, foundat
     if consensus_check:
         digest = hashlib.sha256(current.encode("utf-8")).hexdigest()
         votes, new_questions = [], []
-        if not has_open:
+        if not has_open and not audit_warnings and not evidence_warnings:
             # Every vote receives the identical original and candidate, without
             # seeing other final votes. No coordinator edits between votes.
             payload = {"original":prompt,"prompt":current,"prior_questions":copy.deepcopy(ledger)}
