@@ -48,6 +48,12 @@ def prepare_report(path):
     if set(statuses)!={q["id"] for q in ledger}:
         raise ValueError("Prior audit IDs do not match ledger")
     final_questions = audit.get("open_questions")
+    consensus=report.get("consensus")
+    if consensus is not None:
+        if not isinstance(consensus,dict) or not isinstance(consensus.get("open_questions"),list):
+            raise ValueError("Invalid consensus questions")
+        if isinstance(final_questions,list):
+            final_questions=[*final_questions,*consensus["open_questions"]]
     if (not isinstance(final_questions,list) or len(final_questions)>MAX_LEDGER
         or any(not bounded_text(q,500) for q in final_questions)):
         raise ValueError("Invalid final audit questions")
