@@ -263,6 +263,14 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual([b["response_format"]["json_schema"]["name"] for b in bodies],
                          ["reviewer","coordinator","final_audit"])
         self.assertIn("resolutions",bodies[2]["response_format"]["json_schema"]["schema"]["required"])
+    def test_audit_schema_limits_ids_to_current_batch(self):
+        schema=response_schema("Perform a read-only final audit",
+            {"prior_questions":[{"id":"Q9"},{"id":"Q10"}]})
+        field=schema["json_schema"]["schema"]["properties"]["resolutions"]
+        self.assertEqual(field["items"]["properties"]["id"]["enum"],["Q9","Q10"])
+        self.assertEqual(field["maxItems"],2)
+        empty=response_schema("Perform a read-only final audit",{"prior_questions":[]})
+        self.assertEqual(empty["json_schema"]["schema"]["properties"]["resolutions"]["maxItems"],0)
     def test_format_retry_captures_raw_response(self):
         class Retry(FakeClient):
             def __init__(self):
