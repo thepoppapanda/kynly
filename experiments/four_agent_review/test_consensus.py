@@ -101,6 +101,47 @@ class ConsensusTests(unittest.TestCase):
         self.assertEqual(result["review_cycle"]["stop_reason"],"audit_integrity_review_required")
         self.assertFalse(result["consensus"]["ready_for_human_review"])
 
+    def test_source_line_evidence_reaches_independent_votes(self):
+        class Lines(Sim):
+            def complete(self,model,system,payload):
+                result=super().complete(model,system,payload)
+                if "Perform a read-only final audit" in system:
+                    self.numbered=payload["candidate_lines"]
+                    result["resolutions"]=[{"id":"Q1","status":"resolved",
+                        "evidence":"Invalid UTF-8 has an explicit failure outcome.",
+                        "evidence_lines":[2,3]}]
+                return result
+        client=Lines()
+        original="Requirements\nReject invalid UTF-8.\nExit 2 with a diagnostic.\nNo extra output."
+        result=review_until_consensus(client,original,["a","b","c"],"d",
+            initial_ledger=[{"id":"Q1","question":"What happens with invalid UTF-8?","source":"specification"}])
+        item=result["final_audit"]["resolutions"][0]
+        self.assertEqual(item["evidence"],"Reject invalid UTF-8.\nExit 2 with a diagnostic.")
+        self.assertEqual(item["evidence_validation"],"exact_source_lines")
+        self.assertEqual(client.numbered[1],{"line":2,"text":"Reject invalid UTF-8.\n"})
+        self.assertEqual(item["resolution_reason"],"Invalid UTF-8 has an explicit failure outcome.")
+        self.assertTrue(result["consensus"]["ready_for_human_review"])
+        self.assertEqual(len(result["consensus"]["votes"]),3)
+        self.assertEqual(result["final_prompt"],original)
+
+    def test_invalid_line_ranges_fail_closed(self):
+        class Lines(Sim):
+            def complete(self,model,system,payload):
+                result=super().complete(model,system,payload)
+                if "Perform a read-only final audit" in system:
+                    result["resolutions"]=[{"id":"Q1","status":"resolved",
+                        "evidence":"Claims resolution","evidence_lines":self.indices}]
+                return result
+        for indices in ([],[0],[4],[1,3],[2,1],[1,1],[True],["1"],None,[2]):
+            with self.subTest(indices=indices):
+                client=Lines()
+                client.indices=indices
+                result=review_until_consensus(client,"First\n\nThird",["a","b","c"],"d",
+                    initial_ledger=[{"id":"Q1","question":"Define format","source":"specification"}])
+                self.assertEqual(result["final_audit"]["resolutions"][0]["status"],"open")
+                self.assertEqual(result["consensus"]["status"],"audit_integrity_review_required")
+                self.assertEqual(result["consensus"]["votes"],[])
+
     def test_unanimous_votes_do_not_override_audit_revise(self):
         result=self.run_review(Sim(audit_revise=True),max_rounds=1)
         self.assertTrue(result["consensus"]["unanimous"])
