@@ -142,10 +142,10 @@ class ReviewTests(unittest.TestCase):
     def test_missing_resolution_remains_open(self):
         class Missing(FakeClient):
             def complete(self, model, system, payload):
-                result = super().complete(model, system, payload)
-                if len(self.calls) == 7:
-                    result["resolutions"] = []
-                return result
+                if "Perform a read-only final audit" in system:
+                    self.calls.append((model,payload))
+                    return {"verdict":"pass","feedback":"Audit","open_questions":[],"resolutions":[]}
+                return super().complete(model, system, payload)
         audit = review(Missing(), "fixture", ["a","b","c"], "manager")["final_audit"]
         self.assertEqual(audit["verdict"], "revise")
         self.assertEqual(audit["omitted_question_ids"], ["Q1"])
@@ -153,6 +153,46 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(audit["resolutions"][0]["evidence_validation"], "not_audited")
         self.assertEqual(audit["questions_audited"], 0)
         self.assertEqual(audit["questions_total"], 1)
+        self.assertEqual(audit["audit_recovery_batches"],1)
+
+    def test_partial_audit_recovers_missing_ids_only(self):
+        class Partial(FakeClient):
+            def complete(self,model,system,payload):
+                if "Perform a read-only final audit" in system:
+                    self.calls.append((model,payload))
+                    batch=payload["prior_questions"]
+                    recovery="targeted completion" in system
+                    return {"verdict":"pass","feedback":"Audit","open_questions":[],
+                            "resolutions":[{"id":q["id"],"status":"open",
+                                           "evidence":"Unanswered","evidence_lines":[]}
+                                           for q in (batch if recovery else batch[:1])]}
+                return super().complete(model,system,payload)
+        initial=[{"id":f"Q{i}","question":f"Question {i}","source":"specification"} for i in range(1,8)]
+        client=Partial()
+        report=review(client,"fixture",["a","b","c"],"manager",initial_ledger=initial)
+        audit=report["final_audit"]
+        self.assertEqual(audit["initially_omitted_question_ids"],[f"Q{i}" for i in range(2,9)])
+        self.assertEqual(audit["audit_recovery_batches"],4)
+        self.assertEqual(audit["questions_audited"],8)
+        self.assertEqual(audit["omitted_question_ids"],[])
+        self.assertEqual(audit["verdict"],"revise")
+        self.assertEqual([q["id"] for _,p in client.calls[7:] for q in p["prior_questions"]],
+                         [f"Q{i}" for i in range(2,9)])
+
+    def test_recovery_budget_is_bounded_and_cannot_close_omissions(self):
+        class Missing(FakeClient):
+            def complete(self,model,system,payload):
+                if "Perform a read-only final audit" in system:
+                    self.calls.append((model,payload))
+                    return {"verdict":"pass","feedback":"Audit","open_questions":[],"resolutions":[]}
+                return super().complete(model,system,payload)
+        initial=[{"id":f"Q{i}","question":f"Question {i}","source":"specification"} for i in range(1,16)]
+        audit=review(Missing(),"fixture",["a","b","c"],"manager",initial_ledger=initial)["final_audit"]
+        self.assertEqual(audit["audit_recovery_batches"],4)
+        self.assertEqual(audit["audit_recovery_attempted_ids"],[f"Q{i}" for i in range(1,9)])
+        self.assertEqual(audit["questions_audited"],0)
+        self.assertEqual(len(audit["omitted_question_ids"]),16)
+        self.assertEqual(audit["verdict"],"revise")
     def test_stops_on_invalid_response(self):
         client = FakeClient(fail_at=3)
         with self.assertRaises(ValueError):
