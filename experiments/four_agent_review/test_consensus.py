@@ -101,6 +101,50 @@ class ConsensusTests(unittest.TestCase):
         self.assertEqual(result["review_cycle"]["stop_reason"],"audit_integrity_review_required")
         self.assertFalse(result["consensus"]["ready_for_human_review"])
 
+    def test_foreign_batch_id_is_rejected_without_losing_report(self):
+        class CrossBatch(Sim):
+            def complete(self,model,system,payload):
+                result=super().complete(model,system,payload)
+                if "Perform a read-only final audit" in system:
+                    batch=payload["prior_questions"]
+                    result["resolutions"]=[{"id":q["id"],"status":"resolved",
+                        "evidence":"Explicit answer","evidence_lines":[1]} for q in batch]
+                    if batch[0]["id"]=="Q9":
+                        result["resolutions"].append({"id":"Q1","status":"open",
+                            "evidence":"Contradictory foreign entry","evidence_lines":[]})
+                return result
+        initial=[{"id":f"Q{i}","question":f"Question {i}","source":"specification"} for i in range(1,10)]
+        result=self.run_review(CrossBatch(),max_rounds=2,initial_ledger=initial)
+        audit=result["final_audit"]
+        self.assertEqual(result["status"],"human_review_required")
+        self.assertEqual(audit["questions_audited"],9)
+        self.assertEqual(audit["rejected_resolutions"],
+            [{"stage":"final_audit_2","id":"Q1","reason":"outside_audit_batch"}])
+        self.assertEqual(audit["resolutions"][0]["status"],"resolved")
+        self.assertEqual(audit["verdict"],"revise")
+        self.assertEqual(result["consensus"]["votes"],[])
+        self.assertEqual(result["review_cycle"]["stop_reason"],"audit_integrity_review_required")
+
+    def test_duplicate_claims_require_recovery_and_block_approval(self):
+        class Duplicate(Sim):
+            def complete(self,model,system,payload):
+                result=super().complete(model,system,payload)
+                if "Perform a read-only final audit" in system:
+                    item={"id":"Q1","status":"resolved","evidence":"Explicit answer","evidence_lines":[1]}
+                    result["resolutions"]=[item] if "targeted completion" in system else [
+                        item,{"id":"Q1","status":"open","evidence":"Unanswered","evidence_lines":[]}]
+                return result
+        result=self.run_review(Duplicate(),max_rounds=2,
+            initial_ledger=[{"id":"Q1","question":"Define format","source":"specification"}])
+        audit=result["final_audit"]
+        self.assertEqual(audit["initially_omitted_question_ids"],["Q1"])
+        self.assertEqual(audit["audit_recovery_attempted_ids"],["Q1"])
+        self.assertEqual(audit["questions_audited"],1)
+        self.assertEqual(len(audit["rejected_resolutions"]),2)
+        self.assertTrue(all(r["reason"]=="duplicate_resolution" for r in audit["rejected_resolutions"]))
+        self.assertFalse(result["consensus"]["ready_for_human_review"])
+        self.assertEqual(result["consensus"]["votes"],[])
+
     def test_recovered_resolution_does_not_erase_initial_revise(self):
         class Recover(Sim):
             def complete(self,model,system,payload):
